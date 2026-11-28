@@ -40,6 +40,7 @@ from saarthi.Models import (
     FixedEvent,
     Chunk,
     Assignment,
+    Plan,
 )
 from saarthi.scheduler import Scheduler
 from saarthi.config import DEFAULT_CONFIG, SchedulerConfig
@@ -47,6 +48,7 @@ from saarthi.config import DEFAULT_CONFIG, SchedulerConfig
 from ml.ml_train import predict_completion
 from ml.lgbm_train import predict_procrastination_risk
 from ml.slot_bandit import ZERO_POLICY, Observation, SlotPolicy, fit_posterior
+from ml.energy_curve import DEFAULT_ENERGY, PERSONAL_ENERGY, RL_WEIGHT, by_weekday, slot_score, weekly_curves
 from services.task_service import transition_task
 
 logger = logging.getLogger(__name__)
@@ -57,13 +59,8 @@ logger = logging.getLogger(__name__)
 RL_KAPPA = float(os.getenv("RL_KAPPA", "1.0"))
 
 
-# ── Energy curve (default until LSTM is trained) ─────────────────────────────
-
-DEFAULT_ENERGY = {
-    6: 0.4, 7: 0.5, 8: 0.7, 9: 0.9, 10: 1.0, 11: 0.9,
-    12: 0.7, 13: 0.5, 14: 0.4, 15: 0.6, 16: 0.7, 17: 0.7,
-    18: 0.6, 19: 0.5, 20: 0.4, 21: 0.3, 22: 0.2, 23: 0.1,
-}
+# DEFAULT_ENERGY (the static curve) now lives in ml/energy_curve.py; the
+# per-user curve is built by load_energy_curve below.
 
 ENERGY_REQUIREMENT = {
     "very_low": 0.2, "low": 0.4, "medium": 0.6,
@@ -462,18 +459,55 @@ async def sample_slot_policy(
         logger.exception("Slot policy fit failed for user %s; using zero bias", user_id)
         return ZERO_POLICY
 
+
+async def load_energy_curve(user_id: UUID, db: AsyncSession) -> dict[int, dict[int, float]]:
+    """This user's energy curve for each weekday, {0=Mon..6: {hour: E}}
+    (ml/energy_curve.weekly_curves: 80% that weekday + 20% the whole week), or
+    DEFAULT_ENERGY for every day when PERSONAL_ENERGY=0. Built straight from
+    resolved tasks, so it needs no Celery.
+
+    Each COMPLETED (1.0) / ABANDONED (0.0) task counts at the hour of its active
+    slot — slots stay active after complete/abandon, and a slot the user moved
+    already sits at the new time, so the hour is where the task really was.
+    User-pinned slots count too: they are the clearest sign of when this user
+    works. A chunked task counts once per chunk.
+    """
+    if not PERSONAL_ENERGY:
+        return by_weekday(DEFAULT_ENERGY)
+    now = ist_now()
+    rows = (await db.execute(
+        select(AURATask.status, AURATask.completed_at, AURATask.updated_at, ScheduledSlot.scheduled_start)
+        .join(ScheduledSlot, (ScheduledSlot.task_id == AURATask.id) & (ScheduledSlot.is_active == True))  # noqa: E712
+        .where(
+            AURATask.user_id == user_id,
+            AURATask.status.in_([TaskStatus.COMPLETED, TaskStatus.ABANDONED]),
+            AURATask.updated_at >= now - timedelta(days=90),   # 0.98^90 < 0.17: older rows barely count
+        )
+    )).all()
+    events = [
+        (max((now - (done or upd)).total_seconds() / 86400, 0.0),
+         start.astimezone(IST).hour,
+         1.0 if status == TaskStatus.COMPLETED else 0.0,
+         start.astimezone(IST).weekday())
+        for status, done, upd, start in rows
+    ]
+    return weekly_curves(events)
+
+
 def compute_slot_scores(
     saarthi_task_id : str,
     aura_task       : AURATask,
     free_windows    : list,
     user_preference_bias: dict[int, float],
+    energy_curve    : dict = DEFAULT_ENERGY,   # {hour: E} or {weekday: {hour: E}}
     grid_minutes    : int = 15,
     now             : datetime | None = None,
-) -> dict[int, int]:
+) -> tuple[dict[int, int], dict[int, dict]]:
     """
     For each possible start slot in free windows,
     compute ML quality score (0-100).
-    Returns {slot_index: score}.
+    Returns ({slot_index: score}, {hour: breakdown}) — the second dict exposes
+    the components each hour's score blends, for the Pipeline tab's trace.
 
     `now` MUST be the same instant the packer anchors its grid to, or the
     slot indices computed here address different times than the solver's,
@@ -484,43 +518,45 @@ def compute_slot_scores(
 
     # Pre-calculate the score for each of the 24 hours to avoid calling ML repeatedly
     hour_scores = {}
+    breakdown   = {}
     task_energy = ENERGY_REQUIREMENT.get(
         aura_task.energy_requirement.value, 0.6
     )
-    # energy_match, comp_prob and (1-proc_risk) each lie in [0,1], but rl_bias
-    # lies in [-1,1] — so the blend below ranges over [-0.15, 1.00], not [0,1].
+    # rl_bias lies in [-1,1], so the blend spans [-RL_WEIGHT, 0.85+RL_WEIGHT].
     # saarthi/packer.py declares the CP-SAT quality variable as
     # `new_int_var(0, max_score, ...)` and feeds it via add_element, which
     # forces quality_var == score exactly; a variable with a 0 lower bound
-    # cannot equal a negative score, so any hour that blends negative becomes
-    # an infeasible (unusable) start for that chunk — not merely deprioritized.
-    # Affine-remap onto [0, 100] instead of clipping: clipping would collapse
-    # every negative score to the same 0 and destroy the ordering between
-    # them, which is the entire point of the learned bias.
-    BLEND_MIN, BLEND_MAX = -0.15, 1.00
-
+    # cannot equal a negative score, so any hour that blends negative would
+    # become an infeasible (unusable) start. slot_score therefore affinely
+    # remaps onto [0, 100] instead of clipping, which would also destroy the
+    # ordering between hours — the entire point of the learned bias.
+    # Scores are per (weekday, hour): each day of the horizon uses its own
+    # energy curve (next_phase item 3). ML and rl_bias don't depend on the day,
+    # so they're computed once per hour. The trace shows today's weekday.
+    curves = by_weekday(energy_curve)
+    today = now.weekday()
     for h in range(24):
         comp_prob, proc_risk = _get_ml_scores(aura_task, h)
-        slot_energy = DEFAULT_ENERGY.get(h, 0.5)
-        energy_match = 1.0 - abs(slot_energy - task_energy)
         rl_bias = user_preference_bias.get(h, 0.0)
+        for d in range(7):
+            em, _, hour_scores[(d, h)] = slot_score(curves[d].get(h, 0.5), task_energy, comp_prob, proc_risk, rl_bias)
+            if d == today:
+                slot_energy, energy_match = curves[d].get(h, 0.5), em
 
-        blended = (
-            energy_match  * 0.35 +
-            comp_prob     * 0.30 +
-            (1-proc_risk) * 0.20 +
-            rl_bias       * 0.15
-        )
-        normalized = (blended - BLEND_MIN) / (BLEND_MAX - BLEND_MIN)
-        normalized = max(0.0, min(1.0, normalized))   # guard float rounding at the edges
-        hour_scores[h] = int(normalized * 100)
+        breakdown[h] = {
+            "slot_energy"         : round(slot_energy, 4),
+            "energy_match"        : round(energy_match, 4),
+            "completion_prob"     : round(comp_prob, 4),
+            "procrastination_risk": round(proc_risk, 4),
+            "rl_bias"             : round(rl_bias, 4),
+            "blended_score"       : hour_scores[(today, h)],
+        }
 
     scores = {}
     for window in free_windows:
         slot_start = window.start
         while slot_start < window.end:
-            hour = slot_start.hour
-            score = hour_scores[hour]
+            score = hour_scores[(slot_start.weekday(), slot_start.hour)]
 
             slot_idx = int(
                 (slot_start - now).total_seconds() // 60 // grid_minutes
@@ -530,7 +566,7 @@ def compute_slot_scores(
 
             slot_start += timedelta(minutes=grid_minutes)
 
-    return scores
+    return scores, breakdown
 
 
 # ── Main entry point ─────────────────────────────────────────────────────────
@@ -571,6 +607,15 @@ async def run_cpsat_schedule(
             TaskStatus.POSTPONED,
             TaskStatus.PARTIALLY_DONE,
         ]),
+        # Fixed-time tasks (user booked the slot) are never re-planned. Their
+        # slot stays in the blocked calendar because they're not excluded below.
+        AURATask.id.not_in(
+            select(ScheduledSlot.task_id).where(
+                ScheduledSlot.user_id    == user_id,
+                ScheduledSlot.is_active  == True,           # noqa: E712
+                ScheduledSlot.created_by == "user",
+            )
+        ),
     )
     if task_ids:
         q = q.where(AURATask.id.in_(task_ids))
@@ -585,6 +630,7 @@ async def run_cpsat_schedule(
             "warnings"     : ["No schedulable tasks found."],
             "solve_status" : "SKIPPED",
             "solve_time_ms": 0,
+            "task_trace"   : [],
         }
 
     # ── Build saarthi task map ────────────────────────────────────────────────
@@ -608,39 +654,103 @@ async def run_cpsat_schedule(
     # One posterior draw for the whole run, not per task, so every task in
     # this plan is scored under the same hypothesis about the user.
     slot_policy = await sample_slot_policy(user_id, db)
+    energy_curve = await load_energy_curve(user_id, db)
 
-    # ── Run CP-SAT scheduler ──────────────────────────────────────────────────
-    scheduler = Scheduler(config)
-    scheduler.set_calendar(fixed_events, now=now)
+    # ── Run CP-SAT in passes (next_phase item 4) ─────────────────────────────
+    # Pass 1 plans only tasks with a real deadline, solved together. If that
+    # misses any deadline (a chunk dropped or late), they are re-solved
+    # earliest-deadline-first, one task at a time, each locking its slots before
+    # the next, and the variant with fewer misses is kept. Pass 2 fits the tasks
+    # without a deadline into whatever time is left, so they can never take a
+    # slot or a place from a deadline task.
+    # Also captures a per-task trace (status, saarthi conversion, hour-by-hour
+    # score breakdown) for the Pipeline tab — unused by the solver itself.
+    task_trace: dict[str, dict] = {}
 
-    for st in saarthi_task_map.values():
-        scheduler.add_task(st, now=now, replan=False)
+    def solve(sts: list[SaarthiTask], blocked: list[FixedEvent]):
+        sch = Scheduler(config)
+        sch.set_calendar(blocked, now=now)
+        for st in sts:
+            sch.add_task(st, now=now, replan=False)
+        task_slot_scores = {}
+        for st in sts:
+            aura_task = aura_task_map[st.id]
+            scores, breakdown = compute_slot_scores(
+                saarthi_task_id=st.id,
+                aura_task=aura_task,
+                free_windows=sch.free_windows,
+                user_preference_bias=slot_policy.bias(
+                    ENERGY_REQUIREMENT.get(aura_task.energy_requirement.value, 0.6)
+                ),
+                energy_curve=energy_curve,
+                grid_minutes=config.grid_minutes,
+                now=now,
+            )
+            task_slot_scores[st.id] = scores
+            task_trace[st.id] = {
+                "task_id"      : str(aura_task.id),
+                "title"        : aura_task.title,
+                "status_before": aura_task.status.value,
+                "saarthi_task" : {
+                    "deadline"            : st.deadline.isoformat(),
+                    "duration_minutes"    : int(st.duration.total_seconds() / 60),
+                    "focus_limit_minutes" : int(st.focus_limit.total_seconds() / 60),
+                    "flexible"            : st.flexible,
+                },
+                "hour_scores"  : breakdown,
+            }
+        sch.slot_scores = {cid: task_slot_scores[c.parent_id] for cid, c in sch.chunks.items()}
+        sch._replan(now)
+        return sch, sch.get_plan()
 
-    # ── Compute slot scores ──────────────────────────────────────────────────
-    task_slot_scores = {}
-    for st in saarthi_task_map.values():
-        aura_task = aura_task_map[st.id]
-        scores = compute_slot_scores(
-            saarthi_task_id=st.id,
-            aura_task=aura_task,
-            free_windows=scheduler.free_windows,
-            user_preference_bias=slot_policy.bias(
-                ENERGY_REQUIREMENT.get(aura_task.energy_requirement.value, 0.6)
-            ),
-            grid_minutes=config.grid_minutes,
-            now=now,
-        )
-        task_slot_scores[st.id] = scores
+    def missed(results) -> int:
+        """Chunks dropped or finishing after their deadline."""
+        n = 0
+        for sch, p in results:
+            n += len(sch.chunks) if p is None else len(p.dropped_chunk_ids) + sum(a.overrun.total_seconds() > 0 for a in p.assignments)
+        return n
 
-    slot_scores = {}
-    for chunk_id, chunk in scheduler.chunks.items():
-        if chunk.parent_id in task_slot_scores:
-            slot_scores[chunk_id] = task_slot_scores[chunk.parent_id]
+    def lock(results) -> list[FixedEvent]:
+        """A finished pass's chunks (work + their break) as blocked time for the next pass."""
+        return [FixedEvent(id=f"pass_{a.chunk_id}", title=a.parent_name, start=a.start,
+                           end=a.end + sch.chunks[a.chunk_id].break_after)
+                for sch, p in results if p for a in p.assignments]
 
-    scheduler.slot_scores = slot_scores
-    scheduler._replan(now)
+    with_dl = [st for st in saarthi_task_map.values() if aura_task_map[st.id].deadline is not None]
+    no_dl   = [st for st in saarthi_task_map.values() if aura_task_map[st.id].deadline is None]
+    blocked, results, phases = list(fixed_events), [], []
+    if with_dl:
+        joint = [solve(with_dl, blocked)]
+        chosen, mode = joint, "together"
+        if missed(joint) and len(with_dl) > 1:
+            edf, b = [], list(blocked)
+            for st in sorted(with_dl, key=lambda s: s.deadline):
+                r = solve([st], b)
+                edf.append(r)
+                b += lock([r])
+            if missed(edf) < missed(joint):
+                chosen, mode = edf, "earliest deadline first"
+            phases.append({"phase": "deadline tasks", "tried": ["together", "earliest deadline first"],
+                           "missed": {"together": missed(joint), "earliest deadline first": missed(edf)}, "used": mode})
+        else:
+            phases.append({"phase": "deadline tasks", "tried": ["together"], "missed": {"together": missed(joint)}, "used": mode})
+        results += chosen
+        blocked += lock(chosen)
+    if no_dl:
+        r = solve(no_dl, blocked)
+        results.append(r)
+        phases.append({"phase": "no-deadline tasks", "missed": {"fill remaining time": missed([r])}, "used": "fill remaining time"})
 
-    plan = scheduler.get_plan()
+    solved = [(sch, p) for sch, p in results if p]
+    statuses = sorted({p.solve_status for _, p in solved})
+    plan = Plan(
+        assignments       = sorted((a for _, p in solved for a in p.assignments), key=lambda a: a.start),
+        dropped_chunk_ids = [cid for sch, p in results for cid in (p.dropped_chunk_ids if p else sch.chunks)],
+        generated_at      = now,
+        solve_status      = " + ".join(statuses) if statuses else "INFEASIBLE",
+        solve_time_ms     = sum(p.solve_time_ms for _, p in solved),
+        objective_value   = sum(p.objective_value for _, p in solved),
+    ) if solved else None
 
     if not plan:
         return {
@@ -649,6 +759,7 @@ async def run_cpsat_schedule(
             "warnings"     : ["CP-SAT could not generate a plan."],
             "solve_status" : "INFEASIBLE",
             "solve_time_ms": 0,
+            "task_trace"   : list(task_trace.values()),
         }
 
     # ── Score and save ────────────────────────────────────────────────────────
@@ -660,16 +771,31 @@ async def run_cpsat_schedule(
     )
 
     # ── Warnings ──────────────────────────────────────────────────────────────
-    warnings = scheduler.get_warnings()
+    warnings = [w for sch, _ in results for w in sch.get_warnings()]
 
     # Dropped task names
     dropped_names = []
+    dropped_parent_ids = set()
     for chunk_id in plan.dropped_chunk_ids:
         # chunk_id format: "{saarthi_task_id}_c{index}"
         parent_id = chunk_id.rsplit("_c", 1)[0]
+        dropped_parent_ids.add(parent_id)
         aura_t    = aura_task_map.get(parent_id)
         if aura_t:
             dropped_names.append(aura_t.title)
+
+    # ── Finish the per-task trace: assignments and the status each task landed on ──
+    saved_by_parent: dict[str, list[dict]] = {}
+    for s in saved:
+        saved_by_parent.setdefault(s["task_id"], []).append(s)
+
+    for st_id, trace in task_trace.items():
+        aura_task = aura_task_map[st_id]
+        trace["assignments"]  = saved_by_parent.get(str(aura_task.id), [])
+        trace["dropped"]      = st_id in dropped_parent_ids
+        # save_assignments mutates these same ORM objects in place (same session
+        # identity map), so the in-memory status already reflects the transition.
+        trace["status_after"] = aura_task.status.value
 
     return {
         "scheduled"    : saved,
@@ -677,4 +803,6 @@ async def run_cpsat_schedule(
         "warnings"     : warnings,
         "solve_status" : plan.solve_status,
         "solve_time_ms": plan.solve_time_ms,
+        "phases"       : phases,
+        "task_trace"   : list(task_trace.values()),
     }

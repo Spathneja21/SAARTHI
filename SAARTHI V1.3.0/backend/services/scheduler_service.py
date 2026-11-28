@@ -11,15 +11,9 @@ def _now():
 
 
 # ── Energy curve ──────────────────────────────────────────────────────────────
-# Default energy by hour (0-23). 0=midnight, 9=morning peak, 14=post-lunch dip
-# This gets replaced by LSTM predictions in Phase 2.
-
-DEFAULT_ENERGY = {
-    0: 0.1, 1: 0.1, 2: 0.1, 3: 0.1, 4: 0.1, 5: 0.2,
-    6: 0.4, 7: 0.5, 8: 0.7, 9: 0.9, 10: 1.0, 11: 0.9,
-    12: 0.7, 13: 0.5, 14: 0.4, 15: 0.6, 16: 0.7, 17: 0.7,
-    18: 0.6, 19: 0.5, 20: 0.4, 21: 0.3, 22: 0.2, 23: 0.1,
-}
+# Static default, shared with cpsat_bridge (ml/energy_curve.py). suggest_slots
+# only covers 08-22, so the old copy's different 0h/5h values never mattered.
+from ml.energy_curve import DEFAULT_ENERGY
 
 ENERGY_REQUIREMENT = {
     "very_low": 0.2,

@@ -1,10 +1,11 @@
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from core.tz import now as ist_now
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from models.models import (
     Task, TaskEvent, TaskStatus, TaskCategory, EnergyLevel, ScheduledSlot,
+    SlotPreferenceFeedback,
 )
 
 
@@ -13,11 +14,12 @@ from models.models import (
 VALID_TRANSITIONS = {
     TaskStatus.DRAFT:          {TaskStatus.SCHEDULED, TaskStatus.ABANDONED},
     TaskStatus.SCHEDULED:      {TaskStatus.IN_PROGRESS, TaskStatus.POSTPONED,
-                                TaskStatus.SKIPPED, TaskStatus.ABANDONED},
+                                TaskStatus.SKIPPED, TaskStatus.ABANDONED,
+                                TaskStatus.DRAFT},          # sent back to the planner
     TaskStatus.IN_PROGRESS:    {TaskStatus.PAUSED, TaskStatus.COMPLETED,
                                 TaskStatus.PARTIALLY_DONE, TaskStatus.ABANDONED},
     TaskStatus.PAUSED:         {TaskStatus.IN_PROGRESS, TaskStatus.POSTPONED,
-                                TaskStatus.ABANDONED},
+                                TaskStatus.ABANDONED, TaskStatus.DRAFT},
     TaskStatus.POSTPONED:      {TaskStatus.SCHEDULED, TaskStatus.ABANDONED},
     TaskStatus.SKIPPED:        {TaskStatus.SCHEDULED},
     TaskStatus.PARTIALLY_DONE: {TaskStatus.SCHEDULED, TaskStatus.COMPLETED,
@@ -159,6 +161,8 @@ async def transition_task(task_id, user_id, to_status: TaskStatus,
 
     task.status     = to_status
     task.updated_at = now
+    if to_status in (TaskStatus.COMPLETED, TaskStatus.ABANDONED):
+        await score_outcome(task, db)
 
     # Log the event
     event = _log_event(task, from_status, to_status, reason, stress_score)
@@ -327,3 +331,108 @@ async def resolve_task(task_id, user_id, to_status: TaskStatus,
         await db.refresh(task)
 
     return task
+
+# ── Rewards, reschedule, abandon (intents.md) ──────────────────────────────────
+# Rewards go on SlotPreferenceFeedback rows (one per AI-placed slot), which the
+# slot bandit learns from. They used to be written only by the daily Celery job;
+# now they're written the moment the outcome happens. A task is "moved" once the
+# user pushed it off its slot (reschedule_count > 0, or a hand-moved slot).
+REWARD = {(TaskStatus.COMPLETED, False): 20.0, (TaskStatus.COMPLETED, True): 10.0,
+          (TaskStatus.ABANDONED, False): -5.0, (TaskStatus.ABANDONED, True): -10.0}
+RESCHEDULE_PENALTY = {"new_task": 0.0, "not_feeling": -5.0, "unknown": -2.5}
+ABANDON_GRACE = timedelta(minutes=15)      # abandoned this soon after adding -> ask "added by mistake?"
+
+
+async def record_user_pick(task_id, user_id, start: datetime, db: AsyncSession) -> None:
+    """Log a fixed time the user chose (add or move) as an unrewarded feedback row.
+    It is scored by score_outcome like any other: was_kept=False puts it on the
+    "moved" rewards, so completed = +10, abandoned = -10. Moving it again leaves the
+    old hour's row superseded, so it is removed and only the final hour is judged."""
+    db.add(SlotPreferenceFeedback(
+        user_id=user_id, task_id=task_id, suggested_start=start, suggested_score=0.0,
+        user_chosen_start=start, was_kept=False,
+        hour_of_day=start.hour, day_of_week=start.weekday(), created_at=_now()))
+    await db.commit()
+
+
+async def _open_feedback(task_id, db: AsyncSession) -> list[SlotPreferenceFeedback]:
+    return (await db.execute(select(SlotPreferenceFeedback).where(
+        SlotPreferenceFeedback.task_id == task_id, SlotPreferenceFeedback.reward.is_(None),
+    ).order_by(SlotPreferenceFeedback.created_at.desc()))).scalars().all()
+
+
+async def score_outcome(task: Task, db: AsyncSession) -> float | None:
+    """Reward the plan the task was actually done (or dropped) in: the newest
+    unrewarded feedback row. Older unrewarded rows are superseded re-plans the
+    user never acted on, so they are removed rather than scored. No row (a pinned
+    or never-planned task) = no AI decision to judge = no reward. Caller commits."""
+    rows = await _open_feedback(task.id, db)
+    if not rows:
+        return None
+    latest = rows[0]
+    moved = task.reschedule_count > 0 or not latest.was_kept
+    latest.reward = REWARD[(task.status, moved)]
+    latest.was_completed = task.status == TaskStatus.COMPLETED
+    for r in rows[1:]:
+        await db.delete(r)
+    return latest.reward
+
+
+async def active_slots(task_id, db: AsyncSession) -> list[ScheduledSlot]:
+    return (await db.execute(select(ScheduledSlot).where(
+        ScheduledSlot.task_id == task_id, ScheduledSlot.is_active == True,   # noqa: E712
+    ).order_by(ScheduledSlot.scheduled_start))).scalars().all()
+
+
+async def send_back(task_id, user_id, db: AsyncSession, reason: str) -> Task:
+    """Free the task's slots and make it DRAFT, so the next /schedule/cpsat places it again."""
+    for s in await active_slots(task_id, db):
+        s.is_active = False
+    return await resolve_task(task_id, user_id, TaskStatus.DRAFT, db, reason=reason)
+
+
+async def reschedule_task(task_id, user_id, reason: str, db: AsyncSession) -> tuple[Task, float]:
+    """"Handle it yourself" reschedule. new_task: no penalty. not_feeling -5 /
+    unknown -2.5 at the hour it was booked, and the task counts as moved (so a
+    later completion is +10, abandoning -10). Returns (task, penalty)."""
+    task = await get_task(task_id, user_id, db)
+    if task is None:
+        raise LookupError("Task not found")
+    slots = await active_slots(task_id, db)
+    if task.status not in (TaskStatus.SCHEDULED, TaskStatus.IN_PROGRESS, TaskStatus.PAUSED) or not slots:
+        raise ValueError(f"Only a scheduled task can be rescheduled (this one is {task.status.value}).")
+    penalty = RESCHEDULE_PENALTY[reason]
+    if penalty:
+        at = slots[0].scheduled_start
+        db.add(SlotPreferenceFeedback(
+            user_id=user_id, task_id=task_id, suggested_start=at, suggested_score=0.0,
+            was_kept=False, was_completed=False, reward=penalty,
+            hour_of_day=at.hour, day_of_week=at.weekday(), created_at=_now()))
+        task.reschedule_count += 1
+    return await send_back(task_id, user_id, db, reason=f"reschedule: {reason}"), penalty
+
+
+async def abandon_task(task_id, user_id, mistaken: bool | None, db: AsyncSession) -> dict:
+    """intents.md /abandon. Within ABANDON_GRACE of adding it, ask whether it was
+    added by mistake (yes -> dropped with no penalty). Otherwise, or if it wasn't
+    a mistake: -5 (was on its slot) / -10 (had been moved). Frees its slots.
+    Returns {"question": ...} when the answer is still needed, else {"task", "reward"}."""
+    task = await get_task(task_id, user_id, db)
+    if task is None:
+        raise LookupError("Task not found")
+    if task.status == TaskStatus.ABANDONED:
+        return {"task": task, "reward": None}
+    fresh = _now() - task.created_at <= ABANDON_GRACE
+    if fresh and mistaken is None:
+        return {"question": f"Was '{task.title}' added by mistake?"}
+    rows = await _open_feedback(task_id, db)
+    reward = REWARD[(TaskStatus.ABANDONED, task.reschedule_count > 0 or not rows[0].was_kept)] if rows else None
+    if fresh and mistaken:
+        for r in rows:
+            await db.delete(r)                     # nothing to learn from a typo
+        reward = None
+    for s in await active_slots(task_id, db):
+        s.is_active = False
+    task = await resolve_task(task_id, user_id, TaskStatus.ABANDONED, db,
+                              reason="added by mistake" if fresh and mistaken else "abandoned")
+    return {"task": task, "reward": reward}
