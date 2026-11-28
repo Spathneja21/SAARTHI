@@ -1,0 +1,235 @@
+{"text": "Add my database assignment tomorrow at 3 PM with high priority", "intent": "add_task", "name": "Database assignment", "deadline": "2026-11-26T15:00", "priority": 5}
+{"text": "Move my gym session to Saturday at 7 PM.", "intent": "reschedule_task", "name": "Gym session", "deadline": "2026-11-28T19:00"}
+{"text": "Schedule capstone meeting tomorrow at 11.20 a.m. for one hour, high priority, due Friday", "intent": "add_task", "name": "Capstone meeting", "spoken_at": "2026-11-26T11:20", "deadline": "2026-11-27T23:59", "duration": 60, "priority": 5}
+{"text": "Add gym session on saturday at 7 PM for an hour and a half, low priority", "intent": "add_task", "name": "Gym session", "deadline": "2026-11-28T19:00", "duration": 90, "priority": 2}
+{"text": "Mark database assignment as done", "intent": "complete_task", "name": "Database assignment"}
+{"text": "Delete the gym session", "intent": "delete_task", "name": "Gym session"}
+{"text": "Show me all my tasks for tomorrow.", "intent": "show_tasks", "day": "2026-11-26"}
+{"text": "show my schedule", "intent": "show_tasks"}
+{"text": "Add a task called read chapter four for an hour and a half", "intent": "add_task", "name": "Read chapter four", "duration": 90}
+{"text": "add go for a walk at 6 pm", "intent": "add_task", "name": "Go for a walk", "deadline": "2026-11-25T18:00"}
+{"text": "Add gym next friday at 6 pm", "intent": "add_task", "name": "Gym", "deadline": "2026-12-04T18:00"}
+{"text": "I need to finish my database assignment before Friday and it will take about two hours.", "intent": "add_task", "name": "Database assignment", "deadline": "2026-11-27T23:59", "duration": 120}
+{"text": "Remind me to do physics revision on Monday at 5 PM for 2 hours before Wednesday", "intent": "add_task", "name": "Physics revision", "spoken_at": "2026-11-30T17:00", "deadline": "2026-12-02T23:59", "duration": 120}
+{"text": "add report due next monday", "intent": "add_task", "name": "Report", "deadline": "2026-11-30T23:59"}
+{"text": "Add study session at 12 am", "intent": "add_task", "name": "Study session", "deadline": "2026-11-26T00:00"}
+{"text": "the weather is nice", "intent": "unknown"}
+{"text": "add report by friday at 5 pm", "intent": "add_task", "name": "Report", "deadline": "2026-11-27T17:00"}
+{"text": "add laundry it will take half an hour", "intent": "add_task", "name": "Laundry", "duration": 30}
+{"text": "add report high priority", "intent": "add_task", "name": "Report", "priority": 5}
+{"text": "what are my tasks on monday", "intent": "show_tasks", "day": "2026-11-30"}
+{"text": "delete gym", "intent": "delete_task", "name": "Gym"}
+{"text": "move gym to saturday at 7 pm", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-28T19:00"}
+{"text": "Add gym tomorrow at 7:00 PM", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T19:00"}
+{"text": "Add gym at 7", "intent": "add_task", "name": "Gym", "deadline": "2026-11-25T19:00"}
+{"text": "Add gym at 7 in the evening", "intent": "add_task", "name": "Gym", "deadline": "2026-11-25T19:00"}
+{"text": "add gym tomorrow morning", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T09:00"}
+{"text": "Add gym tonight", "intent": "add_task", "name": "Gym", "deadline": "2026-11-25T23:59"}
+{"text": "Add meeting with Rahul at noon", "intent": "add_task", "name": "Meeting with Rahul", "deadline": "2026-11-25T12:00"}
+{"text": "Add lunch at 1:30", "intent": "add_task", "name": "Lunch", "deadline": "2026-11-25T13:30"}
+{"text": "Remind me to call mom in 2 hours", "intent": "add_task", "name": "Call mom", "deadline": "2026-11-25T12:00"}
+{"text": "Add assignment due in 3 days", "intent": "add_task", "name": "Assignment", "deadline": "2026-11-28T23:59"}
+{"text": "Add report due on the 28th", "intent": "add_task", "name": "Report", "deadline": "2026-11-28T23:59"}
+{"text": "Add report due December 3rd", "intent": "add_task", "name": "Report", "deadline": "2026-12-03T23:59"}
+{"text": "Add revision next week", "intent": "add_task", "name": "Revision", "deadline": "2026-12-06T23:59"}
+{"text": "Add a 30 minute walk", "intent": "add_task", "name": "Walk", "duration": 30}
+{"text": "Add a 2 hour study session tomorrow", "intent": "add_task", "name": "Study session", "deadline": "2026-11-26T23:59", "duration": 120}
+{"text": "Add study session for 90 minutes", "intent": "add_task", "name": "Study session", "duration": 90}
+{"text": "Add gym for 1.5 hours", "intent": "add_task", "name": "Gym", "duration": 90}
+{"text": "Add gym for an hour and 15 minutes", "intent": "add_task", "name": "Gym", "duration": 75}
+{"text": "add study for three hours", "intent": "add_task", "name": "Study", "duration": 180}
+{"text": "Add reading for twenty five minutes", "intent": "add_task", "name": "Reading", "duration": 25}
+{"text": "Can you add groceries for tomorrow", "intent": "add_task", "name": "Groceries", "deadline": "2026-11-26T23:59"}
+{"text": "Put gym on my calendar for Friday", "intent": "add_task", "name": "Gym", "deadline": "2026-11-27T23:59"}
+{"text": "I'm done with the database assignment", "intent": "complete_task", "name": "Database assignment"}
+{"text": "I finished the gym session", "intent": "complete_task", "name": "Gym session"}
+{"text": "Mark gym done", "intent": "complete_task", "name": "Gym"}
+{"text": "Complete gym", "intent": "complete_task", "name": "Gym"}
+{"text": "Push gym to tomorrow", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-26T23:59"}
+{"text": "Postpone the report", "intent": "reschedule_task", "name": "Report"}
+{"text": "Move gym from Friday to Saturday", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-28T23:59"}
+{"text": "Change gym to 8 PM", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-25T20:00"}
+{"text": "Delay my report by a day", "intent": "reschedule_task", "name": "Report"}
+{"text": "Cancel my meeting", "intent": "delete_task", "name": "Meeting"}
+{"text": "Get rid of the gym task", "intent": "delete_task", "name": "Gym"}
+{"text": "What do I have tomorrow", "intent": "show_tasks", "day": "2026-11-26"}
+{"text": "What's on my plan today", "intent": "show_tasks", "day": "2026-11-25"}
+{"text": "What's my schedule for Friday", "intent": "show_tasks", "day": "2026-11-27"}
+{"text": "Do I have anything on Monday", "intent": "show_tasks", "day": "2026-11-30"}
+{"text": "show tasks", "intent": "show_tasks"}
+{"text": "Add schedule review meeting tomorrow", "intent": "add_task", "name": "Schedule review meeting", "deadline": "2026-11-26T23:59"}
+{"text": "Add buy milk and eggs", "intent": "add_task", "name": "Buy milk and eggs"}
+{"text": "Add finish line run on Sunday", "intent": "add_task", "name": "Finish line run", "deadline": "2026-11-29T23:59"}
+{"text": "Add complete the blood test", "intent": "add_task", "name": "Complete the blood test"}
+{"text": "Add moving boxes to the attic", "intent": "add_task", "name": "Moving boxes to the attic"}
+{"text": "Remind me to show the deck to Priya on Friday", "intent": "add_task", "name": "Show the deck to Priya", "deadline": "2026-11-27T23:59"}
+{"text": "Add pick up mom at the airport at 5 pm", "intent": "add_task", "name": "Pick up mom at the airport", "deadline": "2026-11-25T17:00"}
+{"text": "Add call with mentor for 45 minutes", "intent": "add_task", "name": "Call with mentor", "duration": 45}
+{"text": "add learn French", "intent": "add_task", "name": "Learn French"}
+{"text": "Um add uh gym tomorrow", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T23:59"}
+{"text": "Hey Saarthi add gym tomorrow", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T23:59"}
+{"text": "Okay so I need to submit the report by Friday", "intent": "add_task", "name": "Submit the report", "deadline": "2026-11-27T23:59"}
+{"text": "Add gym tomorrow, actually no, Saturday", "intent": "add_task", "name": "Gym", "deadline": "2026-11-28T23:59"}
+{"text": "kal gym add karo", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T23:59"}
+{"text": "Add gym kal shaam 7 baje", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T19:00"}
+{"text": "Add gym. Tomorrow at 5 PM.", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T17:00"}
+{"text": "Add gym tomorrow. It will take 2 hours.", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T23:59", "duration": 120}
+{"text": "Add database assignment. High priority. Due Friday.", "intent": "add_task", "name": "Database assignment", "deadline": "2026-11-27T23:59", "priority": 5}
+{"text": "Add gym.Tomorrow at 5pm", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T17:00"}
+{"text": "Remind me to call mom. Tomorrow at 6 p.m.", "intent": "add_task", "name": "Call mom", "deadline": "2026-11-26T18:00"}
+{"text": "Add report. Due Friday at 5 p.m. For 2 hours.", "intent": "add_task", "name": "Report", "deadline": "2026-11-27T17:00", "duration": 120}
+{"text": "Add meeting at 5 p.m. Tomorrow. For an hour.", "intent": "add_task", "name": "Meeting", "deadline": "2026-11-26T17:00", "duration": 60}
+{"text": "Add Dr. Mehta appointment on Friday", "intent": "add_task", "name": "Dr Mehta appointment", "deadline": "2026-11-27T23:59"}
+{"text": "Move gym. To Saturday at 7 PM.", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-28T19:00"}
+{"text": "Mark gym as done. Thanks.", "intent": "complete_task", "name": "Gym"}
+{"text": "Show my tasks. For tomorrow.", "intent": "show_tasks", "day": "2026-11-26"}
+{"text": "I need to finish the report. Before Friday. It'll take two hours.", "intent": "add_task", "name": "Report", "deadline": "2026-11-27T23:59", "duration": 120}
+{"text": "Move gym to Saturday. Make it 7 PM.", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-28T19:00"}
+{"text": "Add gym tomorrow. Make it high priority.", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T23:59", "priority": 5}
+{"text": "Add report. It's due on Friday.", "intent": "add_task", "name": "Report", "deadline": "2026-11-27T23:59"}
+{"text": "Add report. The deadline is Friday.", "intent": "add_task", "name": "Report", "deadline": "2026-11-27T23:59"}
+{"text": "Add gym. 2 hours.", "intent": "add_task", "name": "Gym", "duration": 120}
+{"text": "Add gym tomorrow. Actually make it Saturday.", "intent": "add_task", "name": "Gym", "deadline": "2026-11-28T23:59"}
+{"text": "Add gym at 5.30 pm.", "intent": "add_task", "name": "Gym", "deadline": "2026-11-25T17:30"}
+{"text": "Add gym at 5.30.", "intent": "add_task", "name": "Gym", "deadline": "2026-11-25T17:30"}
+{"text": "Add gym...tomorrow", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T23:59"}
+{"text": "Add dentist appointment on December 12th at 4 pm", "intent": "add_task", "name": "Dentist appointment", "deadline": "2026-12-12T16:00"}
+{"text": "Add project review on 3rd December", "intent": "add_task", "name": "Project review", "deadline": "2026-12-03T23:59"}
+{"text": "Add submit assignment by the 30th", "intent": "add_task", "name": "Submit assignment", "deadline": "2026-11-30T23:59"}
+{"text": "Remind me to pay rent on the 1st", "intent": "add_task", "name": "Pay rent", "deadline": "2026-12-01T23:59"}
+{"text": "Add team sync at 10:30 am tomorrow", "intent": "add_task", "name": "Team sync", "deadline": "2026-11-26T10:30"}
+{"text": "Add yoga at 6 am for 45 minutes", "intent": "add_task", "name": "Yoga", "deadline": "2026-11-26T06:00", "duration": 45}
+{"text": "Add call with client at 4:15 pm", "intent": "add_task", "name": "Call with client", "deadline": "2026-11-25T16:15"}
+{"text": "Add meditation for 20 mins", "intent": "add_task", "name": "Meditation", "duration": 20}
+{"text": "Add workout for 1 hr", "intent": "add_task", "name": "Workout", "duration": 60}
+{"text": "Add reading for half an hour tonight", "intent": "add_task", "name": "Reading", "deadline": "2026-11-25T23:59", "duration": 30}
+{"text": "Add essay due this Friday", "intent": "add_task", "name": "Essay", "deadline": "2026-11-27T23:59"}
+{"text": "Add laundry this weekend", "intent": "add_task", "name": "Laundry", "deadline": "2026-11-29T23:59"}
+{"text": "Add plan trip next weekend", "intent": "add_task", "name": "Plan trip", "deadline": "2026-12-06T23:59"}
+{"text": "Add buy groceries in 2 days", "intent": "add_task", "name": "Buy groceries", "deadline": "2026-11-27T23:59"}
+{"text": "Add submit form in a week", "intent": "add_task", "name": "Submit form", "deadline": "2026-12-02T23:59"}
+{"text": "Remind me to drink water in 30 minutes", "intent": "add_task", "name": "Drink water", "deadline": "2026-11-25T10:30"}
+{"text": "Remind me in an hour to stretch", "intent": "add_task", "name": "Stretch", "deadline": "2026-11-25T11:00"}
+{"text": "Add urgent tax filing", "intent": "add_task", "name": "Tax filing", "priority": 5}
+{"text": "Add tax filing, it's urgent", "intent": "add_task", "name": "Tax filing", "priority": 5}
+{"text": "Add low priority cleanup", "intent": "add_task", "name": "Cleanup", "priority": 2}
+{"text": "Add cleanup, not urgent", "intent": "add_task", "name": "Cleanup", "priority": 2}
+{"text": "Add presentation prep with medium priority due Monday", "intent": "add_task", "name": "Presentation prep", "deadline": "2026-11-30T23:59", "priority": 3}
+{"text": "Add DBMS assignment due Thursday", "intent": "add_task", "name": "DBMS assignment", "deadline": "2026-11-26T23:59"}
+{"text": "Add call with the HR team at 3", "intent": "add_task", "name": "Call with the HR team", "deadline": "2026-11-25T15:00"}
+{"text": "Delete my 5 pm meeting", "intent": "delete_task", "name": "Meeting"}
+{"text": "Remove the dentist appointment", "intent": "delete_task", "name": "Dentist appointment"}
+{"text": "Cancel the call with mentor", "intent": "delete_task", "name": "Call with mentor"}
+{"text": "Drop the laundry task", "intent": "delete_task", "name": "Laundry"}
+{"text": "Mark the physics revision as completed", "intent": "complete_task", "name": "Physics revision"}
+{"text": "The report is done", "intent": "complete_task", "name": "Report"}
+{"text": "Gym done", "intent": "complete_task", "name": "Gym"}
+{"text": "I've completed the essay", "intent": "complete_task", "name": "Essay"}
+{"text": "Finished laundry", "intent": "complete_task", "name": "Laundry"}
+{"text": "Reschedule the dentist appointment to next Monday at 11 am", "intent": "reschedule_task", "name": "Dentist appointment", "deadline": "2026-11-30T11:00"}
+{"text": "Move the essay to Friday", "intent": "reschedule_task", "name": "Essay", "deadline": "2026-11-27T23:59"}
+{"text": "Shift gym to 6 pm tomorrow", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-26T18:00"}
+{"text": "Bump the report to next week", "intent": "reschedule_task", "name": "Report", "deadline": "2026-12-06T23:59"}
+{"text": "Push my meeting to 4", "intent": "reschedule_task", "name": "Meeting", "deadline": "2026-11-25T16:00"}
+{"text": "What's on my schedule this week", "intent": "show_tasks", "day": "2026-11-25"}
+{"text": "List my tasks", "intent": "show_tasks"}
+{"text": "Tell me my plan for tomorrow", "intent": "show_tasks", "day": "2026-11-26"}
+{"text": "What do I have on Friday", "intent": "show_tasks", "day": "2026-11-27"}
+{"text": "Anything on Saturday", "intent": "show_tasks", "day": "2026-11-28"}
+{"text": "Gym tomorrow at 5 pm", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T17:00"}
+{"text": "kal 5 baje meeting", "intent": "add_task", "name": "Meeting", "deadline": "2026-11-26T17:00"}
+{"text": "parso report submit karna hai", "intent": "add_task", "name": "Submit report", "deadline": "2026-11-27T23:59"}
+{"text": "gym ho gaya", "intent": "complete_task", "name": "Gym"}
+{"text": "report delete kar do", "intent": "delete_task", "name": "Report"}
+{"text": "aaj ke tasks dikhao", "intent": "show_tasks", "day": "2026-11-25"}
+{"text": "subah 9 baje yoga add karo", "intent": "add_task", "name": "Yoga", "deadline": "2026-11-26T09:00"}
+{"text": "kal raat 9 baje call mom", "intent": "add_task", "name": "Call mom", "deadline": "2026-11-26T21:00"}
+{"text": "do ghante padhai add karo", "intent": "add_task", "name": "Padhai", "duration": 120}
+{"text": "meeting ko kal shift karo", "intent": "reschedule_task", "name": "Meeting", "deadline": "2026-11-26T23:59"}
+{"text": "Delete gym. And also the report.", "intent": "delete_task", "name": "Gym"}
+{"text": "Add gym tomorrow and delete the report", "intent": "add_task", "name": "Gym", "deadline": "2026-11-26T23:59"}
+{"text": "Add finish the slides by tonight", "intent": "add_task", "name": "Finish the slides", "deadline": "2026-11-25T23:59"}
+{"text": "I want to go running tomorrow at 6 am", "intent": "add_task", "name": "Go running", "deadline": "2026-11-26T06:00"}
+{"text": "I have a doctor's appointment on Friday at 11", "intent": "add_task", "name": "Doctor's appointment", "deadline": "2026-11-27T11:00"}
+{"text": "I should call the bank before 5 pm", "intent": "add_task", "name": "Call the bank", "deadline": "2026-11-25T17:00"}
+{"text": "Set up a meeting with Ankit tomorrow at 2 pm", "intent": "add_task", "name": "Meeting with Ankit", "deadline": "2026-11-26T14:00"}
+{"text": "Book a call with the landlord on Monday", "intent": "add_task", "name": "Call with the landlord", "deadline": "2026-11-30T23:59"}
+{"text": "Note down buy a charger", "intent": "add_task", "name": "Buy a charger"}
+{"text": "Add a task to email the professor", "intent": "add_task", "name": "Email the professor"}
+{"text": "Create a new task called sprint planning for Thursday at 3 pm", "intent": "add_task", "name": "Sprint planning", "deadline": "2026-11-26T15:00"}
+{"text": "Add revise chapter 5 for 2 hours tomorrow evening", "intent": "add_task", "name": "Revise chapter 5", "deadline": "2026-11-26T19:00", "duration": 120}
+{"text": "Add meeting at 3 pm, it can't be moved", "intent": "add_task", "name": "Meeting", "deadline": "2026-11-25T15:00"}
+{"text": "Add groceries anytime this week", "intent": "add_task", "name": "Groceries", "deadline": "2026-11-29T23:59"}
+{"text": "Add 5 a side football on Sunday", "intent": "add_task", "name": "5 a side football", "deadline": "2026-11-29T23:59"}
+{"text": "Add read 20 pages", "intent": "add_task", "name": "Read 20 pages"}
+{"text": "Add call at 7 tonight", "intent": "add_task", "name": "Call", "deadline": "2026-11-25T19:00"}
+{"text": "Add pick up dry cleaning on Thursday after 5", "intent": "add_task", "name": "Pick up dry cleaning", "deadline": "2026-11-26T17:00"}
+{"text": "Schedule a haircut for Saturday morning", "intent": "add_task", "name": "Haircut", "deadline": "2026-11-28T09:00"}
+{"text": "Remind me to water the plants every evening", "intent": "add_task", "name": "Water the plants", "deadline": "2026-11-25T19:00"}
+{"text": "Add a one hour call with Neha at 4 pm tomorrow", "intent": "add_task", "name": "Call with Neha", "deadline": "2026-11-26T16:00", "duration": 60}
+{"text": "Can you remind me to renew my passport by December 15th", "intent": "add_task", "name": "Renew my passport", "deadline": "2026-12-15T23:59"}
+{"text": "Please add submit lab report, due the 2nd", "intent": "add_task", "name": "Submit lab report", "deadline": "2026-12-02T23:59"}
+{"text": "Add football practice at 6:30 in the evening", "intent": "add_task", "name": "Football practice", "deadline": "2026-11-25T18:30"}
+{"text": "I need to study for my maths exam on Monday for three hours", "intent": "add_task", "name": "Study for my maths exam", "deadline": "2026-11-30T23:59", "duration": 180}
+{"text": "Move my dentist appointment to the 4th", "intent": "reschedule_task", "name": "Dentist appointment", "deadline": "2026-12-04T23:59"}
+{"text": "Postpone the team meeting to next Thursday", "intent": "reschedule_task", "name": "Team meeting", "deadline": "2026-12-03T23:59"}
+{"text": "Reschedule yoga to 7 am tomorrow", "intent": "reschedule_task", "name": "Yoga", "deadline": "2026-11-26T07:00"}
+{"text": "Delete the reminder about the electricity bill", "intent": "delete_task", "name": "Electricity bill"}
+{"text": "Cancel tomorrow's gym", "intent": "delete_task", "name": "Gym"}
+{"text": "I'm finished with the essay", "intent": "complete_task", "name": "Essay"}
+{"text": "Mark off laundry as done", "intent": "complete_task", "name": "Laundry"}
+{"text": "Done with physics homework", "intent": "complete_task", "name": "Physics homework"}
+{"text": "What's coming up tomorrow", "intent": "show_tasks", "day": "2026-11-26"}
+{"text": "What's planned for Saturday", "intent": "show_tasks", "day": "2026-11-28"}
+{"text": "Read me my agenda", "intent": "show_tasks"}
+{"text": "Give me today's schedule", "intent": "show_tasks", "day": "2026-11-25"}
+{"text": "Add buy a birthday gift for Ananya before Sunday", "intent": "add_task", "name": "Buy a birthday gift for Ananya", "deadline": "2026-11-29T23:59"}
+{"text": "Add call the plumber asap", "intent": "add_task", "name": "Call the plumber", "priority": 5}
+{"text": "Add a quick 15 minute standup tomorrow at 9:30", "intent": "add_task", "name": "Quick standup", "deadline": "2026-11-26T09:30", "duration": 15}
+{"text": "Add revise notes for about 45 mins tonight", "intent": "add_task", "name": "Revise notes", "deadline": "2026-11-25T23:59", "duration": 45}
+{"text": "Add meeting with the design team on Friday from 2 to 3", "intent": "add_task", "name": "Meeting with the design team", "deadline": "2026-11-27T14:00", "duration": 60}
+{"text": "Hey Saarthi, put dinner with parents on my calendar for 8 pm", "intent": "add_task", "name": "Dinner with parents", "deadline": "2026-11-25T20:00"}
+{"text": "Add an important client call on Tuesday", "intent": "add_task", "name": "Client call", "deadline": "2026-12-01T23:59", "priority": 5}
+{"text": "Add gym, flexible, sometime this weekend", "intent": "add_task", "name": "Gym", "deadline": "2026-11-29T23:59"}
+{"text": "Remind me tomorrow to send the invoice", "intent": "add_task", "name": "Send the invoice", "deadline": "2026-11-26T23:59"}
+{"text": "Add pay electricity bill. It's due on the 5th.", "intent": "add_task", "name": "Pay electricity bill", "deadline": "2026-12-05T23:59"}
+{"text": "Add workout. Make it an hour. Tomorrow at 6 am.", "intent": "add_task", "name": "Workout", "deadline": "2026-11-26T06:00", "duration": 60}
+{"text": "Move gym to tomorrow. No wait, Friday.", "intent": "reschedule_task", "name": "Gym", "deadline": "2026-11-27T23:59"}
+{"text": "kal subah 8 baje run karna hai", "intent": "add_task", "name": "Run", "deadline": "2026-11-26T08:00"}
+{"text": "shaam ko gym jana hai", "intent": "add_task", "name": "Gym", "deadline": "2026-11-25T19:00"}
+{"text": "parso 3 baje doctor appointment", "intent": "add_task", "name": "Doctor appointment", "deadline": "2026-11-27T15:00"}
+{"text": "assignment ho gaya", "intent": "complete_task", "name": "Assignment"}
+{"text": "meeting cancel karo", "intent": "delete_task", "name": "Meeting"}
+{"text": "Add tomorrow's lecture notes review", "intent": "add_task", "name": "Lecture notes review", "deadline": "2026-11-26T23:59"}
+{"text": "Add 2 hours of coding practice", "intent": "add_task", "name": "Coding practice", "duration": 120}
+{"text": "Add learn guitar for 30 mins every day", "intent": "add_task", "name": "Learn guitar", "duration": 30}
+{"text": "Add mom's birthday dinner on December 20th at 8 pm", "intent": "add_task", "name": "Mom's birthday dinner", "deadline": "2026-12-20T20:00"}
+{"text": "Remind me to book train tickets tonight", "intent": "add_task", "name": "Book train tickets", "deadline": "2026-11-25T23:59"}
+{"text": "Add finish ML assignment by Sunday, high priority, 3 hours", "intent": "add_task", "name": "Finish ML assignment", "deadline": "2026-11-29T23:59", "duration": 180, "priority": 5}
+{"text": "I have to go to the bank tomorrow morning", "intent": "add_task", "name": "Go to the bank", "deadline": "2026-11-26T09:00"}
+{"text": "Schedule interview prep for 2 hours on Friday afternoon", "intent": "add_task", "name": "Interview prep", "deadline": "2026-11-27T14:00", "duration": 120}
+{"text": "Add an appointment with Dr. Sharma next Tuesday at 10:15 am", "intent": "add_task", "name": "Appointment with Dr Sharma", "deadline": "2026-12-01T10:15"}
+{"text": "Move the standup to 11", "intent": "reschedule_task", "name": "Standup", "deadline": "2026-11-25T11:00"}
+{"text": "Can you push laundry to the weekend", "intent": "reschedule_task", "name": "Laundry", "deadline": "2026-11-29T23:59"}
+{"text": "Remove my call with Vikram", "intent": "delete_task", "name": "Call with Vikram"}
+{"text": "Mark the grocery run as complete", "intent": "complete_task", "name": "Grocery run"}
+{"text": "Finished the presentation slides", "intent": "complete_task", "name": "Presentation slides"}
+{"text": "Show me what's on Thursday", "intent": "show_tasks", "day": "2026-11-26"}
+{"text": "What have I got tomorrow", "intent": "show_tasks", "day": "2026-11-26"}
+{"text": "Any tasks for today?", "intent": "show_tasks", "day": "2026-11-25"}
+{"text": "Add a 45 minute run in the evening", "intent": "add_task", "name": "Run", "deadline": "2026-11-25T19:00", "duration": 45}
+{"text": "Add buy medicines, it's urgent, before 6 pm", "intent": "add_task", "name": "Buy medicines", "deadline": "2026-11-25T18:00", "priority": 5}
+{"text": "Add clean my room sometime tomorrow", "intent": "add_task", "name": "Clean my room", "deadline": "2026-11-26T23:59"}
+{"text": "Add call grandma at 7:30 tonight", "intent": "add_task", "name": "Call grandma", "deadline": "2026-11-25T19:30"}
+{"text": "Add send the report to Arjun by tomorrow 5 pm", "intent": "add_task", "name": "Send the report to Arjun", "deadline": "2026-11-26T17:00"}
+{"text": "Add 20 minutes of meditation every morning", "intent": "add_task", "name": "Meditation", "deadline": "2026-11-26T09:00", "duration": 20}
+{"text": "Remind me to take my medicine in 15 minutes", "intent": "add_task", "name": "Take my medicine", "deadline": "2026-11-25T10:15"}
+{"text": "kal office jaldi jana hai", "intent": "add_task", "name": "Go to office early", "deadline": "2026-11-26T23:59"}
+{"text": "aaj raat 10 baje movie", "intent": "add_task", "name": "Movie", "deadline": "2026-11-25T22:00"}
+{"text": "parso subah gym", "intent": "add_task", "name": "Gym", "deadline": "2026-11-27T09:00"}
+{"text": "dentist appointment cancel kar do", "intent": "delete_task", "name": "Dentist appointment"}
+{"text": "Add a call with the bank at half past three", "intent": "add_task", "name": "Call with the bank", "deadline": "2026-11-25T15:30"}
+{"text": "Add workout at quarter to seven", "intent": "add_task", "name": "Workout", "deadline": "2026-11-25T18:45"}
+{"text": "Set a reminder to pay the credit card bill on the 10th", "intent": "add_task", "name": "Pay the credit card bill", "deadline": "2026-12-10T23:59"}
+{"text": "Add physics lab from 3 to 5 pm on Monday", "intent": "add_task", "name": "Physics lab", "deadline": "2026-11-30T15:00", "duration": 120}
+{"text": "Postpone gym by two days", "intent": "reschedule_task", "name": "Gym"}
