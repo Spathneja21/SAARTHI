@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime, timezone
 from core.tz import IST, now as ist_now
-from sqlalchemy import String, Boolean, Date, DateTime, Integer, Float, Text, Enum as SAEnum
+from sqlalchemy import String, Boolean, Date, DateTime, Integer, Float, Text, JSON, Enum as SAEnum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -318,3 +318,50 @@ class FixedCommitment(Base):
     created_at: Mapped[datetime] = mapped_column(
         ISTDateTime, default=lambda: ist_now()
     )
+
+# ── Notifications ──────────────────────────────────────────────────────────────
+
+class NotificationKind(str, enum.Enum):
+    DEADLINE_REMINDER = "deadline_reminder"   # produced by the reminder planner (next_phase 1a)
+    REMINDER          = "reminder"            # general "remind me to …" (next_phase 1b)
+    COMPLETION_CHECK  = "completion_check"    # "did you finish X?" (next_phase 5)
+    SYSTEM            = "system"
+
+
+class NotificationStatus(str, enum.Enum):
+    PENDING   = "pending"     # created; shown once due_at <= now()
+    SEEN      = "seen"        # the user has looked at it
+    ANSWERED  = "answered"    # one of its actions was chosen
+    DISMISSED = "dismissed"
+
+
+class Notification(Base):
+    """One message for one user, delivered by pull: the client asks
+    GET /notifications for whatever is due. "Due" is computed at read time
+    (due_at <= core.tz.now()), so no background job is needed and the testing
+    clock makes notifications fire."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    kind: Mapped[NotificationKind] = mapped_column(
+        SAEnum(NotificationKind), nullable=False, default=NotificationKind.REMINDER
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    due_at: Mapped[datetime] = mapped_column(ISTDateTime, nullable=False, index=True)
+    # Buttons the user can answer with, e.g. ["done", "not_yet"]. Empty = plain message.
+    actions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[NotificationStatus] = mapped_column(
+        SAEnum(NotificationStatus), nullable=False, default=NotificationStatus.PENDING
+    )
+    response: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    responded_at: Mapped[datetime | None] = mapped_column(ISTDateTime, nullable=True)
+    # Stable key for generated rows, e.g. "deadline-1d", so re-syncing updates the
+    # same row instead of adding a copy. NULL for hand-made notifications.
+    ref: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(ISTDateTime, default=lambda: ist_now())
