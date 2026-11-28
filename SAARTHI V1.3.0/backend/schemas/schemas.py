@@ -1,10 +1,12 @@
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, model_validator
 
 from models.models import (
-    CommitmentRecurrence, EnergyLevel, TaskCategory, TaskStatus,
+    CommitmentRecurrence, EnergyLevel, NotificationKind, NotificationStatus,
+    TaskCategory, TaskStatus,
 )
 
 
@@ -44,12 +46,16 @@ class UserRead(BaseModel):
 # model's predictions, never by priority.
 class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=500)
-    category: TaskCategory
-    energy_requirement: EnergyLevel
-    estimated_duration: int = Field(gt=0, le=1440, description="Minutes.")
+    # Defaults when the caller doesn't say: admin, medium energy, 2 hours, priority 5.
+    category: TaskCategory = TaskCategory.ADMIN
+    energy_requirement: EnergyLevel = EnergyLevel.MEDIUM
+    estimated_duration: int = Field(default=120, gt=0, le=1440, description="Minutes.")
     priority: int = Field(default=5, ge=1, le=10)
     deadline: datetime | None = None
     description: str | None = None
+    # Set = "do it at this time" (pinned, status scheduled, CP-SAT never moves it).
+    # Unset = deadline-based (draft, placed later by CP-SAT).
+    fixed_start: datetime | None = None
 
 
 # Every field optional: PATCH semantics, where an omitted field is left untouched.
@@ -90,6 +96,25 @@ class TaskRead(BaseModel):
 class TransitionRequest(BaseModel):
     to_status: TaskStatus
     reason: str | None = None
+
+
+# intents.md /reschedule: send exactly one of the three.
+class RescheduleRequest(BaseModel):
+    new_start: datetime | None = Field(default=None, description="Move to this fixed time (pinned).")
+    reason: Literal["new_task", "not_feeling", "unknown"] | None = Field(
+        default=None, description="Let the planner pick a new time; why it's being moved.")
+    deadline: datetime | None = Field(default=None, description="New deadline; re-planned, no penalty.")
+
+    @model_validator(mode="after")
+    def _one(self) -> "RescheduleRequest":
+        if sum(v is not None for v in (self.new_start, self.reason, self.deadline)) != 1:
+            raise ValueError("send exactly one of new_start, reason, deadline")
+        return self
+
+
+class AbandonRequest(BaseModel):
+    mistaken: bool | None = Field(default=None, description=
+        "Answer to 'added by mistake?' (only asked within 15 minutes of adding the task).")
 
 
 # ── Scheduling ─────────────────────────────────────────────────────────────────
@@ -163,3 +188,58 @@ class FixedCommitmentRead(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+# ── Notifications ──────────────────────────────────────────────────────────────
+
+class NotificationCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    body: str | None = None
+    kind: NotificationKind = NotificationKind.REMINDER
+    task_id: UUID | None = None
+    due_at: datetime | None = Field(default=None, description="Omit = due now.")
+    actions: list[str] = Field(default_factory=list, max_length=4,
+                               description='Answer buttons, e.g. ["done", "not_yet"].')
+
+
+class NotificationRead(BaseModel):
+    id: UUID
+    task_id: UUID | None
+    kind: NotificationKind
+    title: str
+    body: str | None
+    due_at: datetime
+    actions: list[str]
+    status: NotificationStatus
+    response: str | None
+    responded_at: datetime | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class NotificationRespond(BaseModel):
+    action: str = Field(min_length=1, max_length=50)
+
+
+# ── Voice / text input (chat panel) ────────────────────────────────────────────
+
+class ChatTurn(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    text: str = Field(max_length=2000)
+
+
+class VoiceTextRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40,
+                                    description="Earlier chat turns, oldest first (context for normal chat).")
+
+
+class VoiceAudioRequest(BaseModel):
+    audio_b64: str = Field(min_length=1, description="The recording, base64-encoded.")
+    mime_type: str = Field(default="audio/wav", pattern=r"^audio/[a-z0-9.+-]+$")
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
+
+
+class VoiceConfirmRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=64)
+    answer: str = Field(min_length=1, max_length=300, description="yes / no, or free text for a reason question.")
