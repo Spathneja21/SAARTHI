@@ -45,10 +45,15 @@ from saarthi.Models import (
 from saarthi.scheduler import Scheduler
 from saarthi.config import DEFAULT_CONFIG, SchedulerConfig
 
+from ml import registry
+from ml.ml_features import task_features
 from ml.ml_train import predict_completion
 from ml.lgbm_train import predict_procrastination_risk
 from ml.slot_bandit import ZERO_POLICY, Observation, SlotPolicy, fit_posterior
-from ml.energy_curve import DEFAULT_ENERGY, PERSONAL_ENERGY, RL_WEIGHT, by_weekday, slot_score, weekly_curves
+from ml.energy_curve import (
+    DEFAULT_ENERGY, ENERGY_REQUIREMENT, PERSONAL_ENERGY, RL_WEIGHT,
+    by_weekday, slot_score, weekly_curves,
+)
 from services.task_service import transition_task
 
 logger = logging.getLogger(__name__)
@@ -57,24 +62,6 @@ logger = logging.getLogger(__name__)
 # switch: planning falls back to the pre-RL heuristic without a code change,
 # which is also how policy-on/policy-off blocks are run for evaluation.
 RL_KAPPA = float(os.getenv("RL_KAPPA", "1.0"))
-
-
-# DEFAULT_ENERGY (the static curve) now lives in ml/energy_curve.py; the
-# per-user curve is built by load_energy_curve below.
-
-ENERGY_REQUIREMENT = {
-    "very_low": 0.2, "low": 0.4, "medium": 0.6,
-    "high": 0.8,     "peak": 1.0,
-}
-
-CATEGORY_MAP = {
-    "deep_work": 0, "admin": 1, "learning": 2,
-    "meeting": 3,   "personal": 4, "health": 5,
-}
-
-ENERGY_MAP = {
-    "very_low": 0, "low": 1, "medium": 2, "high": 3, "peak": 4,
-}
 
 # CP-SAT builds its grid outward from `now` (horizon_start), so every slot
 # inherits that instant's minutes and seconds — hence times like 17:57:11.
@@ -123,6 +110,7 @@ def aura_task_to_saarthi(
         deadline            = deadline,
         focus_limit_minutes = focus,
         flexible            = task.estimated_duration > 90,  # long tasks = flexible
+        priority            = min(10, max(1, task.priority or 5)),
     )
 
 
@@ -241,6 +229,7 @@ def _behavioral_score(
     aura_task       : AURATask,
     completion_prob : float,
     proc_risk       : float,
+    curve           : dict[int, float],
 ) -> float:
     """
     Score a CP-SAT assignment using AURA behavioral signals.
@@ -249,7 +238,7 @@ def _behavioral_score(
     hour = assignment.start.hour
 
     # Energy match
-    slot_energy = DEFAULT_ENERGY.get(hour, 0.5)
+    slot_energy = curve.get(hour, 0.5)
     task_energy = ENERGY_REQUIREMENT.get(aura_task.energy_requirement.value, 0.6)
     energy_match = 1.0 - abs(slot_energy - task_energy)
 
@@ -273,19 +262,13 @@ def _behavioral_score(
     return round(score, 1)
 
 
-def _get_ml_scores(task: AURATask, hour: int) -> tuple[float, float]:
-    """Get XGBoost + LightGBM scores for a task at a given hour."""
-    features = {
-        "estimated_duration"      : task.estimated_duration,
-        "priority"                : task.priority,
-        "category_enc"            : CATEGORY_MAP.get(task.category.value, 0),
-        "energy_requirement_enc"  : ENERGY_MAP.get(task.energy_requirement.value, 2),
-        "procrastination_count"   : task.procrastination_count,
-        "reschedule_count"        : task.reschedule_count,
-        "skip_count"              : task.skip_count,
-        "hour_of_day"             : hour,
-        "day_of_week"             : ist_now().weekday(),
-    }
+def _get_ml_scores(task: AURATask, hour: int, weekday: int) -> tuple[float, float]:
+    """Get XGBoost + LightGBM scores for a task at a given hour and weekday.
+
+    `weekday` must be the slot's own weekday (0 = Monday), not today's — a plan
+    spans a week, and training rows carry the weekday the work was planned for.
+    """
+    features = task_features(task, hour, weekday)
     completion_prob = predict_completion(features)
     proc_risk       = predict_procrastination_risk(features)
     return completion_prob, proc_risk
@@ -298,10 +281,12 @@ async def save_assignments(
     aura_task_map   : dict[str, AURATask],  # saarthi_task_id → AURA task
     user_id         : UUID,
     db              : AsyncSession,
+    curve           : dict,   # {hour: E} or {weekday: {hour: E}} (load_energy_curve)
 ) -> list[dict]:
     """
     Persist CP-SAT assignments as AURA ScheduledSlot rows.
-    Deactivates old slots for the same tasks first.
+    Deactivates old slots for the same tasks first, and moves newly placed
+    tasks to SCHEDULED so their status reflects that they now have a time.
     """
     now    = ist_now()
     saved  = []
@@ -326,23 +311,37 @@ async def save_assignments(
             .values(is_active=False)
         )
 
+    completion_is_model = registry.model_source(registry.COMPLETION) == "personal"
+
     for assignment in assignments:
         aura_task = aura_task_map.get(assignment.parent_id)
         if aura_task is None:
             continue
 
         # Get ML scores
-        comp_prob, proc_risk = _get_ml_scores(aura_task, assignment.start.hour)
-        b_score              = _behavioral_score(assignment, aura_task, comp_prob, proc_risk)
+        comp_prob, proc_risk = _get_ml_scores(
+            aura_task, assignment.start.hour, assignment.start.weekday()
+        )
+        # Same per-weekday curve the solver scored this slot with.
+        day_curve = by_weekday(curve)[assignment.start.weekday()]
+        b_score = _behavioral_score(assignment, aura_task, comp_prob, proc_risk, day_curve)
 
-        # Create new slot
+        # Create new slot. The scores are stored with it so the app can explain
+        # the placement later; the plan response alone is gone after a reload.
+        # Without a trained model the completion probability is a 0.5
+        # placeholder, not a prediction, so it is stored as null rather than
+        # shown to the user as "50% likely". The risk fallback is a real
+        # count-based estimate and is kept either way.
         slot = ScheduledSlot(
-            user_id         = user_id,
-            task_id         = aura_task.id,
-            scheduled_start = assignment.start,
-            scheduled_end   = assignment.end,
-            is_active       = True,
-            created_by      = "ai",
+            user_id              = user_id,
+            task_id              = aura_task.id,
+            scheduled_start      = assignment.start,
+            scheduled_end        = assignment.end,
+            is_active            = True,
+            created_by           = "ai",
+            behavioral_score     = b_score,
+            completion_prob      = comp_prob if completion_is_model else None,
+            procrastination_risk = proc_risk,
         )
         db.add(slot)
         # Log the suggestion itself, not just a later rejection of it — this is the
@@ -536,7 +535,9 @@ def compute_slot_scores(
     curves = by_weekday(energy_curve)
     today = now.weekday()
     for h in range(24):
-        comp_prob, proc_risk = _get_ml_scores(aura_task, h)
+        # His two-argument call always scored today's weekday; ours names the
+        # weekday explicitly, so pass today's to keep his behaviour exactly.
+        comp_prob, proc_risk = _get_ml_scores(aura_task, h, ist_now().weekday())
         rl_bias = user_preference_bias.get(h, 0.0)
         for d in range(7):
             em, _, hour_scores[(d, h)] = slot_score(curves[d].get(h, 0.5), task_energy, comp_prob, proc_risk, rl_bias)
@@ -576,6 +577,7 @@ async def run_cpsat_schedule(
     db              : AsyncSession,
     task_ids        : list[UUID] | None = None,
     config          : SchedulerConfig = DEFAULT_CONFIG,
+    not_before      : datetime | None = None,
 ) -> dict:
     """
     Full pipeline: AURA tasks → CP-SAT → behavioral scoring → save slots.
@@ -585,6 +587,9 @@ async def run_cpsat_schedule(
         db       — async DB session
         task_ids — specific tasks to schedule (None = all pending)
         config   — CP-SAT config
+        not_before — place nothing before this time (Postpone / Skip). Blocks
+                     [now, not_before) for this run only, so pair it with
+                     task_ids, or every pending task is pushed back too.
 
     Returns:
         {
@@ -595,18 +600,26 @@ async def run_cpsat_schedule(
           "solve_time_ms": float,
         }
     """
-    # Anchor the whole grid so every slot lands on a clean 5-minute mark.
-    now = round_up_to(ist_now())
+    # Anchor the grid on the clock's quarter hours (:00 :15 :30 :45), so free
+    # time that starts on the hour is usable from its first minute. Anchored
+    # on "now" rounded to 5 minutes, every slot sat at :10/:25/..., and a free
+    # hour 16:00-17:00 only offered 16:10-16:55 (scripts/sched_e2e.py e6).
+    now = round_up_to(ist_now(), config.grid_minutes)
 
     # ── Load AURA tasks ───────────────────────────────────────────────────────
+    plannable = [
+        TaskStatus.DRAFT,
+        TaskStatus.SCHEDULED,
+        TaskStatus.POSTPONED,
+        TaskStatus.PARTIALLY_DONE,
+    ]
+    # A skipped task is re-planned only when asked for by id (the app does so
+    # right after Skip), never swept up by a plain "Plan my day".
+    if task_ids:
+        plannable.append(TaskStatus.SKIPPED)
     q = select(AURATask).where(
         AURATask.user_id == user_id,
-        AURATask.status.in_([
-            TaskStatus.DRAFT,
-            TaskStatus.SCHEDULED,
-            TaskStatus.POSTPONED,
-            TaskStatus.PARTIALLY_DONE,
-        ]),
+        AURATask.status.in_(plannable),
         # Fixed-time tasks (user booked the slot) are never re-planned. Their
         # slot stays in the blocked calendar because they're not excluded below.
         AURATask.id.not_in(
@@ -649,6 +662,12 @@ async def run_cpsat_schedule(
     fixed_events = await load_fixed_events(
         user_id, db, exclude_task_ids={t.id for t in aura_tasks}
     )
+    if not_before is not None:
+        not_before = not_before if not_before.tzinfo else not_before.replace(tzinfo=IST)
+        if not_before > now:
+            fixed_events.append(FixedEvent(
+                id="not_before", title="Not before", start=now, end=not_before,
+            ))
 
     # ── Sample the slot-preference policy ────────────────────────────────────
     # One posterior draw for the whole run, not per task, so every task in
@@ -768,6 +787,7 @@ async def run_cpsat_schedule(
         aura_task_map = aura_task_map,
         user_id       = user_id,
         db            = db,
+        curve         = energy_curve,
     )
 
     # ── Warnings ──────────────────────────────────────────────────────────────
@@ -803,6 +823,8 @@ async def run_cpsat_schedule(
         "warnings"     : warnings,
         "solve_status" : plan.solve_status,
         "solve_time_ms": plan.solve_time_ms,
+        # "personal" once an app-trained model is serving, else "fallback".
+        "model_source" : registry.model_source(registry.COMPLETION),
         "phases"       : phases,
         "task_trace"   : list(task_trace.values()),
     }

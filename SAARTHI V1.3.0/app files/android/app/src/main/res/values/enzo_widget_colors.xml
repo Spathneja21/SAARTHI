@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home-screen widget's colours: Saarthi's mist, ink and navy. -->
+<resources>
+    <color name="enzo_widget_bg">#EAEDF3</color>
+    <color name="enzo_widget_ink">#1F2A3F</color>
+    <color name="enzo_widget_navy">#33548A</color>
+</resources>

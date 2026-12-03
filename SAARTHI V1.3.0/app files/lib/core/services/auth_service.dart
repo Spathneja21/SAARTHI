@@ -70,6 +70,27 @@ class AuthService {
     }
   }
 
+  /// Checks a password-reset link's code and returns the account's email.
+  ///
+  /// Doesn't use the code up: it stays valid for [confirmPasswordReset].
+  Future<String> verifyPasswordResetCode(String code) async {
+    try {
+      return await _auth.verifyPasswordResetCode(code);
+    } on FirebaseAuthException catch (e) {
+      throw _handleAuthException(e);
+    }
+  }
+
+  /// Sets [newPassword] using a password-reset link's [code]. The code is
+  /// used up, so the same link can't change the password twice.
+  Future<void> confirmPasswordReset(String code, String newPassword) async {
+    try {
+      await _auth.confirmPasswordReset(code: code, newPassword: newPassword);
+    } on FirebaseAuthException catch (e) {
+      throw _handleAuthException(e);
+    }
+  }
+
   /// Sign out
   Future<void> signOut() async {
     await _auth.signOut();
@@ -93,6 +114,14 @@ class AuthService {
         return 'Too many attempts. Please wait a moment and try again.';
       case 'network-request-failed':
         return 'Network error. Please check your internet connection.';
+      case 'expired-action-code':
+        return 'This link has expired. Ask for a new one from the sign-in '
+            'screen.';
+      case 'invalid-action-code':
+        return "This link has already been used or isn't valid. Ask for a "
+            'new one from the sign-in screen.';
+      case 'user-disabled':
+        return 'This account has been disabled.';
       default:
         return e.message ?? 'An unknown authentication error occurred.';
     }

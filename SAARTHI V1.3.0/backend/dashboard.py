@@ -417,7 +417,7 @@ with tab_schedule:
             # Deletes all slots and every unfinished task (completed/abandoned/
             # skipped stay as history), so re-running the scheduler can't bring them back.
             if st.button("Clear schedule", type="secondary"):
-                r = requests.delete(f"{API}/schedule/slots", headers=headers)
+                r = requests.delete(f"{API}/schedule/slots", params={"with_tasks": "true"}, headers=headers)
                 if r.ok:
                     st.success(f"Deleted {r.json()['deleted']} slot(s) and {r.json()['tasks_deleted']} unfinished task(s)")
                     st.rerun()

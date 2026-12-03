@@ -109,7 +109,7 @@ class _FlipUnitState extends State<_FlipUnit>
   Widget build(BuildContext context) {
     final textStyle = TextStyle(
       fontSize: widget.height * 0.56,
-      fontWeight: FontWeight.w700,
+      fontWeight: FontWeight.w600,
       color: widget.textColor,
       height: 1.0,
     );
@@ -129,9 +129,11 @@ class _FlipUnitState extends State<_FlipUnit>
             children: [
               Container(
                 clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
+                // A shape decoration, so the card and its antialiased clip
+                // share the app's continuous-curvature corner.
+                decoration: ShapeDecoration(
                   color: widget.background,
-                  borderRadius: radius,
+                  shape: RoundedSuperellipseBorder(borderRadius: radius),
                 ),
                 child: Column(
                   children: [
@@ -186,7 +188,7 @@ class _FlipUnitState extends State<_FlipUnit>
                     widget.label!,
                     style: TextStyle(
                       fontSize: widget.height * 0.12,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       color: widget.textColor.withValues(alpha: 0.85),
                       letterSpacing: 0.5,
                     ),
@@ -263,9 +265,11 @@ class _FlipPanel extends StatelessWidget {
         ..rotateX(angle),
       child: Container(
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: Color.lerp(background, Colors.black, shade),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+          shape: const RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
+          ),
         ),
         child: ClipRect(
           child: Align(

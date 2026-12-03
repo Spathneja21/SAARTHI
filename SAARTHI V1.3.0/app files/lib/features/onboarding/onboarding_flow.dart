@@ -8,15 +8,19 @@ import '../../core/data/stores/commitment_store.dart';
 import '../../core/data/stores/user_profile_store.dart';
 import '../../core/services/auth_service.dart';
 import '../../shared/widgets/page_dots.dart';
-import '../../shared/widgets/soft_blob.dart';
+import '../avatar/saarthi_avatar.dart';
 import 'onboarding_complete_screen.dart';
 import 'pages/intro_page.dart';
 import 'pages/name_page.dart';
 import 'pages/start_page.dart';
 import 'pages/weekly_setup_page.dart';
+import 'widgets/enzo_stage.dart';
 
 class OnboardingFlow extends StatefulWidget {
   const OnboardingFlow({super.key});
+
+  /// Shared with the "All set" screen, so Enzo flies across to it.
+  static const enzoHeroTag = 'onboarding-enzo';
 
   @override
   State<OnboardingFlow> createState() => _OnboardingFlowState();
@@ -24,10 +28,13 @@ class OnboardingFlow extends StatefulWidget {
 
 class _OnboardingFlowState extends State<OnboardingFlow> {
   // Pages that carry no required input auto-advance on their own after a
-  // short pause so the user isn't forced to tap the arrow every time.
-  static const Set<int> _autoAdvancePages = {1, 2};
-  static const Duration _autoAdvanceDelay = Duration(milliseconds: 2400);
-  static const Duration _pageTransitionDuration = Duration(milliseconds: 520);
+  // short pause so the user isn't forced to tap the arrow every time. The
+  // intro waits longer: Enzo hops in and says hello first.
+  static const Map<int, Duration> _autoAdvanceDelays = {
+    1: Duration(milliseconds: 2200),
+    2: Duration(milliseconds: 1300),
+  };
+  static const Duration _pageTransitionDuration = Duration(milliseconds: 320);
   static const Curve _pageTransitionCurve = Curves.easeInOutCubic;
 
   final PageController _controller = PageController();
@@ -35,6 +42,16 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   final UserProfileStore _profileStore = UserProfileStore();
   int _pageIndex = 0;
   Timer? _autoAdvanceTimer;
+
+  // Onboarding's own Enzo. Not the app-wide controller, so the moods played
+  // here don't carry over onto Home's.
+  final AvatarController _enzo = AvatarController(mood: AvatarMood.curious);
+  EnzoSpot _enzoSpot = EnzoSpot.offstage;
+  Timer? _peekTimer;
+
+  /// Bumped whenever Enzo is given a new script, so a step still waiting from
+  /// an older one (the user swiped on mid-introduction) quietly gives up.
+  int _enzoScript = 0;
 
   @override
   void initState() {
@@ -45,22 +62,75 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<CommitmentStore>().load();
     });
+    // A moment after the page opens, Enzo peeks in to watch the name go in.
+    _peekTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted && _pageIndex == 0) _stageEnzo(0);
+    });
   }
 
   @override
   void dispose() {
     _autoAdvanceTimer?.cancel();
+    _peekTimer?.cancel();
     _controller.dispose();
     _nameController.dispose();
+    _enzo.dispose();
     super.dispose();
+  }
+
+  /// Puts Enzo where [page] wants him, with that page's mood and gaze.
+  void _stageEnzo(int page) {
+    final script = ++_enzoScript;
+    switch (page) {
+      case 0:
+        _enzo
+          ..mood = AvatarMood.curious
+          // Down and to the left: at the name field.
+          ..gaze = const Offset(-0.7, 0.6);
+        setState(() => _enzoSpot = EnzoSpot.peek);
+      case 1:
+        _introduce(script);
+      case 2:
+        _enzo
+          ..mood = AvatarMood.cheerful
+          ..gaze = const Offset(-0.6, 0.6);
+        setState(() => _enzoSpot = EnzoSpot.corner);
+      default:
+        _enzo
+          ..mood = AvatarMood.idle
+          ..gaze = null;
+        setState(() => _enzoSpot = EnzoSpot.corner);
+    }
+  }
+
+  /// The introduction: from his peek, Enzo spots the user, hops into the
+  /// middle, brightens and nods while the page says who he is.
+  Future<void> _introduce(int script) async {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (_enzoSpot == EnzoSpot.offstage) {
+      setState(() => _enzoSpot = EnzoSpot.peek);
+    }
+    _enzo.gaze = Offset.zero; // straight at the user
+    if (!reduce) {
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (!mounted || script != _enzoScript) return;
+    }
+    setState(() => _enzoSpot = EnzoSpot.centre);
+    _enzo.mood = AvatarMood.happy;
+    if (!reduce) {
+      await Future<void>.delayed(const Duration(milliseconds: 320));
+      if (!mounted || script != _enzoScript) return;
+    }
+    _enzo.nod();
   }
 
   void _scheduleAutoAdvance() {
     _autoAdvanceTimer?.cancel();
-    if (!_autoAdvancePages.contains(_pageIndex)) {
+    final delay = _autoAdvanceDelays[_pageIndex];
+    if (delay == null) {
       return;
     }
-    _autoAdvanceTimer = Timer(_autoAdvanceDelay, () {
+    _autoAdvanceTimer = Timer(delay, () {
       if (mounted && _pageIndex < 3) {
         _goNext();
       }
@@ -73,12 +143,14 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
   void _goNext() {
     if (_pageIndex == 0 && _nameController.text.trim().isEmpty) {
+      _enzo.shake();
       _showMessage('Please enter your name to continue.');
       return;
     }
 
     if (_pageIndex < 3) {
       _autoAdvanceTimer?.cancel();
+      FocusManager.instance.primaryFocus?.unfocus();
       _controller.nextPage(
         duration: _pageTransitionDuration,
         curve: _pageTransitionCurve,
@@ -102,6 +174,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     // The scheduler needs some shape of a week to work around, otherwise every
     // hour looks equally free and the plan is meaningless.
     if (!context.read<CommitmentStore>().hasAny) {
+      _enzo.react(AvatarMood.concerned);
       _showMessage('Please add at least one fixed weekly slot.');
       return;
     }
@@ -128,9 +201,9 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _blended(int index, Widget child) {
@@ -157,57 +230,74 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
   @override
   Widget build(BuildContext context) {
+    // The information pages can be tapped through rather than waited out.
+    final tapToAdvance = _autoAdvanceDelays.containsKey(_pageIndex);
+
     return Scaffold(
       body: SafeArea(
-        child: Stack(
+        child: Column(
           children: [
-            Positioned(
-              top: -120,
-              left: -80,
-              child: SoftBlob(
-                size: 220,
-                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
-            Positioned(
-              bottom: -120,
-              right: -80,
-              child: SoftBlob(
-                size: 240,
-                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
-            Column(
-              children: [
-                const SizedBox(height: 16),
-                PageDots(current: _pageIndex, count: 4),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: PageView(
-                    controller: _controller,
-                    onPageChanged: (value) {
-                      setState(() {
-                        _pageIndex = value;
-                      });
-                      _scheduleAutoAdvance();
-                    },
-                    children: [
-                      _blended(0, NamePage(
-                        controller: _nameController,
-                        onSubmitted: _handleNameSubmitted,
-                      )),
-                      _blended(1, IntroPage(nameListenable: _nameController)),
-                      _blended(2, const StartPage()),
-                      _blended(
-                        3,
-                        WeeklySetupPage(
-                                                    onFinish: _finishOnboarding,
+            const SizedBox(height: 16),
+            PageDots(current: _pageIndex, count: 4),
+            const SizedBox(height: 12),
+            Expanded(
+              child: Stack(
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: tapToAdvance ? _goNext : null,
+                    child: PageView(
+                      controller: _controller,
+                      onPageChanged: (value) {
+                        // Swiping off the name page must not leave its
+                        // keyboard up over the pages that follow.
+                        if (value != 0) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                        }
+                        _peekTimer?.cancel();
+                        setState(() {
+                          _pageIndex = value;
+                        });
+                        _stageEnzo(value);
+                        _scheduleAutoAdvance();
+                      },
+                      children: [
+                        _blended(
+                          0,
+                          NamePage(
+                            controller: _nameController,
+                            onSubmitted: _handleNameSubmitted,
+                          ),
                         ),
-                      ),
-                    ],
+                        _blended(1, IntroPage(nameListenable: _nameController)),
+                        _blended(2, const StartPage()),
+                        _blended(
+                          3,
+                          WeeklySetupPage(
+                            onFinish: _finishOnboarding,
+                            // Keeps the title's first line clear of Enzo in
+                            // the corner.
+                            titleEndInset: 64,
+                            onSlotAdded: () {
+                              _enzo
+                                ..nod()
+                                ..showEmote(AvatarEmote.check);
+                            },
+                            onSlotFailed: _enzo.shake,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  Positioned.fill(
+                    child: EnzoStage(
+                      spot: _enzoSpot,
+                      controller: _enzo,
+                      heroTag: OnboardingFlow.enzoHeroTag,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

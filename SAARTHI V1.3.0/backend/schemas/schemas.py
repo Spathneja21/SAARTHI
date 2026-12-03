@@ -89,6 +89,9 @@ class TaskRead(BaseModel):
     updated_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    # True while the task has an active calendar slot. The app's Unplanned list
+    # keys on this rather than on status — see models.Task.has_active_slot.
+    has_active_slot: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -134,6 +137,9 @@ class MoveSlotRequest(BaseModel):
 class CpsatRequest(BaseModel):
     # Omit or send null to schedule every pending task the user has.
     task_ids: list[UUID] | None = None
+    # Place nothing before this (Postpone: after the current block; Skip:
+    # tomorrow). Only meaningful together with task_ids.
+    not_before: datetime | None = None
 
 
 # ── Nudge ──────────────────────────────────────────────────────────────────────
@@ -189,6 +195,46 @@ class FixedCommitmentRead(BaseModel):
 
     model_config = {"from_attributes": True}
 
+# ── Voice ──────────────────────────────────────────────────────────────────────
+
+VoiceIntent = Literal[
+    "add_task", "delete_task", "complete_task", "show_tasks", "reschedule_task", "unknown",
+]
+
+
+class VoiceParseRequest(BaseModel):
+    # Already transcribed: speech-to-text runs on the phone.
+    text: str = Field(min_length=1, max_length=500)
+
+
+# The words as spoken, so the app can show "you said: friday 3 PM" beside the
+# date it was resolved to — the user checks the interpretation, not just the result.
+class VoiceHeard(BaseModel):
+    date: str | None
+    time: str | None
+    deadline: str | None
+    priority: str | None
+
+
+class VoiceTaskMatch(BaseModel):
+    task_id: UUID
+    title: str
+    score: float
+
+
+class VoiceParseResponse(BaseModel):
+    intent: VoiceIntent
+    raw_text: str
+    task_name: str | None
+    duration_minutes: int | None
+    priority: int | None          # already on the app's 1-5 scale
+    deadline: datetime | None     # IST; what goes into the task
+    spoken_at: datetime | None    # a start the user named that is *not* the deadline
+    day: date | None              # the day "show my tasks for <day>" asked about
+    heard: VoiceHeard
+    matches: list[VoiceTaskMatch] # best first; empty unless the intent names a task
+    reply: str                    # for the phone to read aloud
+    source: Literal["rules", "llm"] = "rules"   # which parser produced this; for debugging
 # ── Notifications ──────────────────────────────────────────────────────────────
 
 class NotificationCreate(BaseModel):

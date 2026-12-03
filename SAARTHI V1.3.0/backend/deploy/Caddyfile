@@ -1,0 +1,37 @@
+# One host for everything. Caddy gets and renews the HTTPS certificate itself
+# (Let's Encrypt) as long as DOMAIN points at this box and ports 80/443 are open.
+#
+#   /download/  the download page          /privacy/  privacy policy
+#   /app/       the APK and version.json    /terms/    terms of use
+#   everything else → the AURA API
+{$DOMAIN} {
+	encode zstd gzip
+
+	# The API's interactive docs and debug routes stay off the public internet.
+	@hidden path /docs /docs/* /redoc /redoc/* /openapi.json /debug/*
+	handle @hidden {
+		respond 404
+	}
+
+	@site path /download /download/* /privacy /privacy/* /terms /terms/* /app/*
+	handle @site {
+		root * /srv/site
+		@apk path *.apk
+		header @apk Content-Type application/vnd.android.package-archive
+		header @apk Content-Disposition "attachment; filename=Saarthi.apk"
+		# The app checks this for updates; never serve a stale copy.
+		header /app/version.json Cache-Control "no-cache"
+		file_server
+	}
+
+	handle {
+		reverse_proxy api:8000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

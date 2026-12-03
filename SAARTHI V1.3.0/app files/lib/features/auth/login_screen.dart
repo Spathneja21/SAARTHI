@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../core/services/auth_service.dart';
-import '../../shared/widgets/soft_blob.dart';
+import '../onboarding/onboarding_flow.dart';
 import '../splash/splash_screen.dart';
 import 'forgot_password_screen.dart';
-import 'signup_success_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.initialEmail});
+
+  /// Prefills the email, e.g. after a password reset.
+  final String? initialEmail;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -15,7 +17,9 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
+  late final _emailController = TextEditingController(
+    text: widget.initialEmail ?? '',
+  );
   final _passwordController = TextEditingController();
   final _authService = AuthService();
 
@@ -47,7 +51,7 @@ class _LoginScreenState extends State<LoginScreen> {
           _emailController.text.trim(),
           _passwordController.text,
         );
-        
+
         if (mounted) {
           // Go to splash screen to route to home or onboarding
           Navigator.of(context).pushReplacement(
@@ -59,17 +63,17 @@ class _LoginScreenState extends State<LoginScreen> {
           _emailController.text.trim(),
           _passwordController.text,
         );
-        
-        // Sign out so they have to log in manually as requested
-        await _authService.signOut();
-        
+
+        // Creating the account also signs the user in, so go straight into
+        // setup. A brand-new account has nothing to restore, so the splash
+        // screen's lookups would only add a pause before the same result.
         if (mounted) {
+          FocusManager.instance.primaryFocus?.unfocus();
           Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const SignupSuccessScreen()),
+            MaterialPageRoute(builder: (_) => const OnboardingFlow()),
           );
         }
       }
-
     } catch (e) {
       // 4. If error (wrong password, etc), show the message
       setState(() {
@@ -89,9 +93,8 @@ class _LoginScreenState extends State<LoginScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         // Carry whatever is already typed, so the user does not retype it.
-        builder: (_) => ForgotPasswordScreen(
-          initialEmail: _emailController.text.trim(),
-        ),
+        builder: (_) =>
+            ForgotPasswordScreen(initialEmail: _emailController.text.trim()),
       ),
     );
   }
@@ -112,22 +115,6 @@ class _LoginScreenState extends State<LoginScreen> {
       body: SafeArea(
         child: Stack(
           children: [
-            Positioned(
-              top: -120,
-              left: -80,
-              child: SoftBlob(
-                size: 220,
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
-            Positioned(
-              bottom: -140,
-              right: -80,
-              child: SoftBlob(
-                size: 240,
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
             Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(horizontal: 32.0),
@@ -150,7 +137,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         _isLoginMode
                             ? 'Enter your details to continue'
                             : 'Sign up to start scheduling smarter',
-                        style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: muted,
+                        ),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 48),
@@ -178,8 +167,11 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: _passwordController,
                         obscureText: true, // Hides the password dots
                         textInputAction: TextInputAction.done,
-                        onFieldSubmitted: (_) => _submit(), // Submit on keyboard enter
-                        decoration: const InputDecoration(labelText: 'Password'),
+                        onFieldSubmitted: (_) =>
+                            _submit(), // Submit on keyboard enter
+                        decoration: const InputDecoration(
+                          labelText: 'Password',
+                        ),
                         validator: (value) {
                           if (value == null || value.isEmpty) {
                             return 'Please enter your password';

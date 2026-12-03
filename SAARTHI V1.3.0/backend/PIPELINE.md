@@ -27,12 +27,13 @@ app = FastAPI(title="AURA", lifespan=lifespan)
 | `PATCH /tasks/{id}/transition` | `task_service.transition_task()` | id/title/status/procrastination_count |
 | `GET /tasks/{id}/history` | `task_service.get_task_history()` | list of `TaskEvent` |
 | `POST /nudge/evaluate` | `nudge_service.evaluate_and_log()` → `compute_stress_score` → `get_stress_level` → `get_nudge_type` → `get_nudge_message` → persist `StressLog` | stress_score, stress_level, should_intervene, nudge_type, message |
-| `POST /ml/train` | `ml_features.extract_features()` → `ml_train.train()` | XGBoost metrics, pickled to `ml/artifacts/xgb_completion.pkl` |
+| `POST /ml/train` | `ml_features.extract_features()` → `ml_train.train()` | XGBoost metrics, saved via `ml/registry.py` to `ml/artifacts/user/xgb_completion.pkl` (+ `.meta.json`) |
 | `POST /ml/predict` | build feature dict → `ml_train.predict_completion()` | completion probability + interpretation |
-| `POST /ml/train/procrastination` | `ml_features.extract_features()` → `lgbm_train.train_procrastination()` | LightGBM metrics, pickled to `ml/artifacts/lgbm_procrastination.pkl` |
+| `POST /ml/train/procrastination` | `ml_features.extract_features()` → `lgbm_train.train_procrastination()` | LightGBM metrics, saved via `ml/registry.py` to `ml/artifacts/user/lgbm_procrastination.pkl` (+ `.meta.json`) |
 | `POST /ml/predict/procrastination` | build feature dict → `lgbm_train.predict_procrastination_risk()` | risk + interpretation + suggestion |
 | `POST /analytics/profile/build` | `analytics_service.build_behavior_profile()` | upserted `UserBehaviorProfile` |
 | `GET /analytics/profile` | `analytics_service.get_behavior_profile()` | existing profile |
+| `GET /ml/status` | `registry.model_source()` + resolved-task count + model metadata | `model_source` (personal/fallback), `resolved_tasks`, `min_samples` |
 | `POST /ml/retrain` | `workers.tasks.retrain_models.delay()` | `{status: queued, task_id}` |
 | `POST /ml/update-profiles` | `workers.tasks.update_behavior_profiles.delay()` | `{status: queued, task_id}` |
 | `GET /ml/task-status/{id}` | `celery_app.AsyncResult()` | Celery task status/result |
@@ -85,15 +86,19 @@ score = int(
 ### 4.2 Completion probability — XGBoost (`ml/ml_train.py`)
 `XGBClassifier(n_estimators=100, max_depth=4, learning_rate=0.1)`
 
-**Input features** (`ml/ml_features.py::extract_features`, joined from `tasks`+`task_events`):
+**Input features** (`ml/ml_features.py::task_features`, shared by training and inference):
 `estimated_duration, priority, category_enc, energy_requirement_enc, procrastination_count, reschedule_count, skip_count, hour_of_day, day_of_week`
+
+Training rows (`extract_features`): resolved tasks matched as `TaskStatus` members; `hour_of_day`/`day_of_week` (Python `weekday()`, 0 = Monday) taken from `started_at`, else the task's planned slot, else creation; a skipped task's own final skip is subtracted from its counts so the label does not leak.
 
 **Label**: `1 if task.status == "completed" else 0` (restricted to resolved tasks: completed/abandoned/skipped/partially_done)
 
-**Output**: `predict_completion(features) -> float` (0-1 probability; cold-start default `0.5` if no model trained yet)
+**Training floor**: at least `ML_MIN_SAMPLES` (default 50) rows with two or more of each outcome; otherwise `ValueError` → "not enough data".
+
+**Output**: `predict_completion(features) -> float` (0-1 probability; `0.5` placeholder until an app-trained model exists — stored on slots as null)
 
 ### 4.3 Procrastination risk — LightGBM (`ml/lgbm_train.py`)
-`LGBMClassifier(n_estimators=200, max_depth=5, learning_rate=0.05, num_leaves=31)`
+`LGBMClassifier(n_estimators=200, max_depth=5, learning_rate=0.05, num_leaves=31, min_child_samples=5)`
 
 **Input**: same feature set as 4.2. **Label**: inverse of completion label (`1` = did not complete).
 
@@ -121,7 +126,7 @@ score = (
     overrun_penalty  * 0.10
 ) * 100
 ```
-Energy curve `DEFAULT_ENERGY[hour]` peaks ~10am (1.0), lowest late night (0.1). `ENERGY_REQUIREMENT = {very_low:0.2, low:0.4, medium:0.6, high:0.8, peak:1.0}`.
+Energy curve `services/energy.py::energy_curve()` — `DEFAULT_ENERGY[hour]` peaks ~10am (1.0), lowest late night (0.1), lifted by 0.2 across the user's profile peak-focus window. `ENERGY_REQUIREMENT = {very_low:0.2, low:0.4, medium:0.6, high:0.8, peak:1.0}`.
 
 ### 4.5 Slot quality score (pre-solve, feeds CP-SAT objective) — `cpsat_bridge.py::compute_slot_scores`
 ```python

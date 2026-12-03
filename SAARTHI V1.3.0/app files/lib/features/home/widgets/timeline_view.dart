@@ -1,14 +1,20 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/api/dto/commitment_dto.dart';
 import '../../../core/api/dto/slot_dto.dart';
-import '../../../core/api/dto/task_dto.dart' show TaskStatus;
+import '../../../core/api/dto/task_dto.dart' show PriorityLevel, TaskStatus;
+import '../../../core/data/models/sleep_pattern.dart';
 import '../../../core/utils/time_utils.dart';
+import '../../../shared/theme/typography.dart';
+import '../../../shared/theme/palette.dart';
 import '../../../shared/theme/accents.dart';
 import '../../../shared/theme/category_palette.dart';
+import '../../../shared/theme/shapes.dart';
 
 /// The day, drawn as a 24-hour column.
 ///
@@ -37,7 +43,21 @@ class TimelineView extends StatefulWidget {
     required this.onVisibleDateChanged,
     required this.onSlotTap,
     required this.onSlotLongPress,
+    this.onSlotMoved,
+    this.isProposed,
+    this.deadlinesForDate,
   });
+
+  /// Tasks due on a day, drawn as red lines at their deadline.
+  final List<TimelineDeadline> Function(DateTime)? deadlinesForDate;
+
+  /// Pixels per hour. Raised from 76 to 110 (30 Nov 2026) so a one-hour
+  /// session is a full card: time, a bold title, pills and its deadline.
+  static const hourHeight = 110.0;
+
+  /// Sessions the planner proposed and the user hasn't kept yet: drawn
+  /// lighter, labelled "Proposed".
+  final bool Function(String taskId)? isProposed;
 
   /// The day the rest of the screen is talking about — the week strip's
   /// selection. Changing it scrolls the timeline there; scrolling the timeline
@@ -79,6 +99,13 @@ class TimelineView extends StatefulWidget {
   /// only adds a step.
   final void Function(ScheduledSlotDto slot) onSlotLongPress;
 
+  /// Long-press and drag: the session was dropped at [newStart] (an IST wall
+  /// clock, snapped to [TimelineView.dragSnapMinutes]). A long-press that does
+  /// not move still goes to [onSlotLongPress], so editing is unchanged.
+  final void Function(ScheduledSlotDto slot, DateTime newStart)? onSlotMoved;
+
+  static const dragSnapMinutes = 15;
+
   @override
   State<TimelineView> createState() => _TimelineViewState();
 }
@@ -101,11 +128,30 @@ class _TimelineViewState extends State<TimelineView> {
   /// The day currently under the top of the viewport.
   late DateTime _visibleDate;
 
+  /// The session being dragged, and how far (in pixels) it has moved.
+  String? _draggingSlotId;
+  double _dragDy = 0;
+
+  /// The drag so far, in whole snapped minutes.
+  int get _dragMinutes {
+    final raw = _dragDy / _hourHeight * 60;
+    const snap = TimelineView.dragSnapMinutes;
+    return (raw / snap).round() * snap;
+  }
+
   static const int _timelineStartHour = 0;
   static const int _timelineEndHour = 23;
-  static const double _labelWidth = 58;
-  static const double _gapWidth = 8;
-  static const double _hourHeight = 76;
+  static const double _labelWidth = 50;
+  static const double _gapWidth = 14;
+  static const double _hourHeight = TimelineView.hourHeight;
+
+  /// The category rail beside each session, and the cards' corners.
+  static const double _railWidth = 4;
+  static const double _cardRadius = 20;
+
+  /// How close (in minutes) a card's start or a marker line may come to an
+  /// hour or half-hour label before that label is hidden to avoid a clash.
+  static const int _labelClearance = 20;
 
   static const int _hoursPerDay = _timelineEndHour + 1 - _timelineStartHour;
   static const double _dayHeight = _hoursPerDay * _hourHeight;
@@ -295,6 +341,37 @@ class _TimelineViewState extends State<TimelineView> {
       orderedByTask.putIfAbsent(s.taskId, () => []).add(s.slotId);
     }
 
+    // Outlined in orange: what's running now, else the next session today.
+    String? featured;
+    if (isToday) {
+      final open = [
+        for (final s in slots)
+          if (s.status != TaskStatus.completed && s.end.isAfter(now)) s,
+      ]..sort((a, b) => a.start.compareTo(b.start));
+      featured = open.firstOrNull?.slotId;
+    }
+
+    final deadlines = [
+      for (final d
+          in widget.deadlinesForDate?.call(date) ?? const <TimelineDeadline>[])
+        if (isSameDate(d.at, date)) d,
+    ];
+
+    // The left column carries one time per thing: a session's own start
+    // time stands beside its card, so hour labels anywhere along a card are
+    // hidden, as are those a marker line's label would touch.
+    final marks = <int>[
+      for (final d in deadlines) d.at.hour * 60 + d.at.minute,
+      if (isToday) now.hour * 60 + now.minute,
+    ];
+    bool labelHidden(int minute) =>
+        slots.any(
+          (s) =>
+              minute >= s.startMinutes - _labelClearance &&
+              minute <= s.endMinutes,
+        ) ||
+        marks.any((t) => (t - minute).abs() <= _labelClearance);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: SizedBox(
@@ -310,18 +387,30 @@ class _TimelineViewState extends State<TimelineView> {
               hour <= _timelineEndHour;
               hour++
             )
-              _hourMarker(theme, isDark, hour, rangeStartMinute, date),
-            for (
-              int hour = _timelineStartHour;
-              hour <= _timelineEndHour;
-              hour++
-            )
-              _halfHourMarker(theme, isDark, hour, rangeStartMinute),
+              _hourMarker(
+                theme,
+                isDark,
+                hour,
+                rangeStartMinute,
+                date,
+                hideLabel: hour != _timelineStartHour && labelHidden(hour * 60),
+              ),
             for (final commitment in commitments)
               _buildCommitmentBlock(
                 context,
                 theme,
                 commitment,
+                rangeStartMinute,
+                rangeEndMinute,
+              ),
+            for (final d in deadlines)
+              _buildDeadlineLine(theme, d, rangeStartMinute),
+            // Under the cards, so it never cuts through a title; it shows in
+            // the gaps and beside them.
+            if (isToday)
+              _buildNowLine(
+                theme,
+                now.hour * 60 + now.minute,
                 rangeStartMinute,
                 rangeEndMinute,
               ),
@@ -335,13 +424,11 @@ class _TimelineViewState extends State<TimelineView> {
                 sessionIndex:
                     (orderedByTask[slot.taskId]?.indexOf(slot.slotId) ?? 0) + 1,
                 sessionCount: sessionsPerTask[slot.taskId] ?? 1,
-              ),
-            if (isToday)
-              _buildNowLine(
-                theme,
-                now.hour * 60 + now.minute,
-                rangeStartMinute,
-                rangeEndMinute,
+                featured: slot.slotId == featured,
+                hideStart:
+                    isToday &&
+                    (slot.startMinutes - (now.hour * 60 + now.minute)).abs() <=
+                        _labelClearance,
               ),
           ],
         ),
@@ -360,8 +447,9 @@ class _TimelineViewState extends State<TimelineView> {
     bool isDark,
     int hour,
     int rangeStartMinute,
-    DateTime date,
-  ) {
+    DateTime date, {
+    bool hideLabel = false,
+  }) {
     final isMidnight = hour == _timelineStartHour;
     final onSurface = theme.colorScheme.onSurface;
     return Positioned(
@@ -376,11 +464,13 @@ class _TimelineViewState extends State<TimelineView> {
           SizedBox(
             width: _labelWidth,
             child: Text(
-              isMidnight
+              hideLabel
+                  ? ''
+                  : isMidnight
                   ? DateFormat('EEE d').format(date).toUpperCase()
                   : '${hour.toString().padLeft(2, '0')}:00',
               style: theme.textTheme.labelSmall?.copyWith(
-                fontWeight: isMidnight ? FontWeight.w800 : null,
+                fontWeight: isMidnight ? FontWeight.w600 : null,
                 color: onSurface.withValues(
                   alpha: isMidnight
                       ? (isDark ? 0.82 : 0.85)
@@ -395,56 +485,10 @@ class _TimelineViewState extends State<TimelineView> {
               height: isMidnight ? 1.5 : 1,
               color: onSurface.withValues(
                 alpha: isMidnight
-                    ? (isDark ? 0.26 : 0.34)
-                    : (isDark ? 0.10 : 0.16),
+                    ? (isDark ? 0.22 : 0.26)
+                    : (isDark ? 0.06 : 0.07),
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Half-hour marks, deliberately quieter than the hours: smaller type, lower
-  /// contrast, and a short tick in place of the full rule.
-  ///
-  /// The hour grid has to keep carrying the structure of the day. Drawn at
-  /// equal weight the column would read as a 48-row ladder and the hours would
-  /// stop being findable at a glance.
-  Widget _halfHourMarker(
-    ThemeData theme,
-    bool isDark,
-    int hour,
-    int rangeStartMinute,
-  ) {
-    final onSurface = theme.colorScheme.onSurface;
-    return Positioned(
-      top:
-          _offsetForMinute((hour * 60 + 30) - rangeStartMinute) -
-          _markerRowHeight / 2,
-      left: 0,
-      right: 0,
-      height: _markerRowHeight,
-      child: Row(
-        children: [
-          SizedBox(
-            width: _labelWidth,
-            child: Text(
-              '${hour.toString().padLeft(2, '0')}:30',
-              style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 9,
-                color: onSurface.withValues(alpha: isDark ? 0.32 : 0.42),
-              ),
-            ),
-          ),
-          const SizedBox(width: _gapWidth),
-          // A stub rather than an Expanded rule, so the half hour is a
-          // reference point beside the label and never a line the eye can
-          // mistake for an hour boundary behind the blocks.
-          Container(
-            width: 12,
-            height: 1,
-            color: onSurface.withValues(alpha: isDark ? 0.12 : 0.18),
           ),
         ],
       ),
@@ -477,6 +521,74 @@ class _TimelineViewState extends State<TimelineView> {
     return (top: top, height: height);
   }
 
+  /// Sleep is a quiet band rather than a solid block: it is the edge of the
+  /// day, not something to do. A night is stored as two pieces either side of
+  /// midnight, so each piece says which end of the night it is.
+  Widget _buildSleepBlock(
+    BuildContext context,
+    ThemeData theme,
+    FixedCommitmentDto piece,
+    ({double top, double height}) geo,
+  ) {
+    final isDark = theme.brightness == Brightness.dark;
+    final ink = theme.colorScheme.onSurface.withValues(alpha: 0.55);
+    final String label;
+    if (piece.endMinute >= 1440 && piece.startMinute > 0) {
+      label = 'from ${piece.startTime.format(context)}';
+    } else if (piece.startMinute == 0 && piece.endMinute < 1440) {
+      label = 'until ${piece.endTime.format(context)}';
+    } else {
+      label =
+          '${piece.startTime.format(context)} - ${piece.endTime.format(context)}';
+    }
+    return Positioned(
+      top: geo.top,
+      left: _labelWidth + _gapWidth + 4,
+      right: 2,
+      child: Container(
+        height: geo.height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.04)
+              : Palette.navy.withValues(alpha: 0.06),
+          border: Border.all(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
+          ),
+        ),
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: geo.height < 40 ? 4 : 8,
+        ),
+        alignment: piece.startMinute == 0
+            ? Alignment.bottomLeft
+            : Alignment.topLeft,
+        child: Row(
+          children: [
+            Icon(Icons.bedtime_outlined, size: 16, color: ink),
+            const SizedBox(width: 6),
+            Text(
+              'Sleep',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: ink,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(color: ink),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCommitmentBlock(
     BuildContext context,
     ThemeData theme,
@@ -491,6 +603,12 @@ class _TimelineViewState extends State<TimelineView> {
       rangeEndMinute,
     );
     if (geo == null) return const SizedBox.shrink();
+    if (SleepPattern.isSleep(commitment)) {
+      return _buildSleepBlock(context, theme, commitment, geo);
+    }
+    if (commitment.fromCalendar) {
+      return _buildCalendarBlock(context, theme, commitment, geo);
+    }
 
     final timeLabel =
         '${commitment.startTime.format(context)} - '
@@ -498,22 +616,17 @@ class _TimelineViewState extends State<TimelineView> {
 
     return Positioned(
       top: geo.top,
-      left: _labelWidth + _gapWidth + 2,
+      left: _labelWidth + _gapWidth + 4,
       right: 2,
       child: Container(
         height: geo.height,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          gradient: LinearGradient(
-            colors: [
-              theme.colorScheme.primary,
-              theme.colorScheme.primary.withValues(alpha: 0.85),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
-          boxShadow: [
+        // Solid navy in both themes: fixed time, told apart from the
+        // planner's white/orange cards (white on navy is 7.6:1).
+        decoration: AppShapes.decoration(
+          radius: _cardRadius,
+          color: Palette.navy,
+          side: BorderSide.none,
+          shadows: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.12),
               blurRadius: 6,
@@ -525,16 +638,18 @@ class _TimelineViewState extends State<TimelineView> {
           horizontal: 12,
           vertical: geo.height < 40 ? 4 : 8,
         ),
-        child: geo.height < 45
+        // Text a step up from the session cards (1 Dec). The two-line layout
+        // needs ~61pt with padding, so shorter blocks use one line.
+        child: geo.height < 62
             ? Row(
                 children: [
                   Expanded(
                     child: Text(
                       commitment.title,
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                         color: Colors.white,
-                        fontSize: geo.height < 32 ? 12 : 14,
+                        fontSize: geo.height < 32 ? 13 : AppSize.body,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -546,7 +661,7 @@ class _TimelineViewState extends State<TimelineView> {
                       timeLabel,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: Colors.white.withValues(alpha: 0.9),
-                        fontSize: 10,
+                        fontSize: 12,
                       ),
                     ),
                   ],
@@ -559,7 +674,8 @@ class _TimelineViewState extends State<TimelineView> {
                   Text(
                     commitment.title,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
+                      fontSize: AppSize.headline,
                       color: Colors.white,
                     ),
                     maxLines: 1,
@@ -570,6 +686,7 @@ class _TimelineViewState extends State<TimelineView> {
                     timeLabel,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: Colors.white.withValues(alpha: 0.9),
+                      fontSize: AppSize.footnote,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -580,12 +697,108 @@ class _TimelineViewState extends State<TimelineView> {
     );
   }
 
-  /// A work session the scheduler placed.
+  /// An event from the phone's calendar: a tinted, outlined card, so it
+  /// reads as "from your calendar" rather than the solid navy of the user's
+  /// own fixed schedule. Not tappable: it is changed in the calendar app.
+  Widget _buildCalendarBlock(
+    BuildContext context,
+    ThemeData theme,
+    FixedCommitmentDto block,
+    ({double top, double height}) geo,
+  ) {
+    final isDark = theme.brightness == Brightness.dark;
+    final ink = isDark ? Palette.skyBright : Palette.navy;
+    final timeLabel =
+        '${block.startTime.format(context)} - ${block.endTime.format(context)}';
+    final compact = geo.height < 62;
+    final title = Text(
+      block.title,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+        color: ink,
+        fontSize: compact
+            ? (geo.height < 32 ? 13 : AppSize.body)
+            : AppSize.headline,
+        height: geo.height < 32 ? 1.1 : null,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final time = Text(
+      timeLabel,
+      style: theme.textTheme.labelSmall?.copyWith(
+        color: ink.withValues(alpha: 0.85),
+        fontSize: compact ? 12 : AppSize.footnote,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return Positioned(
+      top: geo.top,
+      left: _labelWidth + _gapWidth + 4,
+      right: 2,
+      child: Semantics(
+        label: 'Calendar event: ${block.title}, $timeLabel',
+        excludeSemantics: true,
+        child: Container(
+          height: geo.height,
+          decoration: AppShapes.decoration(
+            radius: _cardRadius,
+            // Opaque, so the hour lines don't show through.
+            color: Color.alphaBlend(
+              ink.withValues(alpha: isDark ? 0.14 : 0.10),
+              theme.scaffoldBackgroundColor,
+            ),
+            side: BorderSide(
+              color: ink.withValues(alpha: isDark ? 0.55 : 0.45),
+              width: 1.2,
+            ),
+          ),
+          // A 15-minute event is ~27pt tall: no vertical padding, or the
+          // title's descenders get cut off.
+          padding: EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: geo.height < 32 ? 0 : (geo.height < 40 ? 4 : 8),
+          ),
+          child: compact
+              ? Row(
+                  children: [
+                    if (geo.height >= 24) ...[
+                      Icon(Icons.event_outlined, size: 15, color: ink),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(child: title),
+                    if (geo.height >= 32) ...[const SizedBox(width: 8), time],
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.event_outlined, size: 17, color: ink),
+                        const SizedBox(width: 6),
+                        Expanded(child: title),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    time,
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+
+  /// A work session the scheduler placed: a solid, bold card.
   ///
-  /// Deliberately a surface card with a category accent rather than another
-  /// solid blue block: the user needs to tell at a glance what is immovable
-  /// (a class) from what the app decided (their own work), because only the
-  /// latter can be started, finished or moved.
+  /// Filled with its category's colour (3 Dec 2026) so the kind of work reads
+  /// at a glance. The session happening now, or else the next one today, is
+  /// [featured]: it keeps its colour and gets an outline and a "Now"/"Next"
+  /// badge in Enzo's orange, the app's "now" colour. Fixed commitments stay
+  /// navy, so what can't move is still told apart from what the planner
+  /// placed.
   Widget _buildSessionBlock(
     BuildContext context,
     ThemeData theme,
@@ -594,6 +807,8 @@ class _TimelineViewState extends State<TimelineView> {
     int rangeEndMinute, {
     required int sessionIndex,
     required int sessionCount,
+    required bool featured,
+    bool hideStart = false,
   }) {
     final geo = _blockGeometry(
       slot.startMinutes,
@@ -603,220 +818,194 @@ class _TimelineViewState extends State<TimelineView> {
     );
     if (geo == null) return const SizedBox.shrink();
 
+    final isDark = theme.brightness == Brightness.dark;
     final accent = CategoryPalette.of(context, slot.category);
     final isDone = slot.status == TaskStatus.completed;
     final isRunning = slot.status == TaskStatus.inProgress;
-    final compact = geo.height < 46;
+    // "On hold": the server stopped stretching a session nobody answered
+    // "Did you finish?" for, and is waiting to ask again (intents.md /MODIFY).
+    final isOnHold = slot.status == TaskStatus.paused;
+    final isProposed = widget.isProposed?.call(slot.taskId) ?? false;
+    final highlighted = featured && !isDone && !isProposed;
+    final badge = !highlighted
+        ? null
+        : slot.start.isAfter(DateTime.now())
+        ? 'Next'
+        : 'Now';
 
-    final timeLabel = '${_hhmm(slot.start)} - ${_hhmm(slot.end)}';
+    final dragging = _draggingSlotId == slot.slotId;
+    final shift = Duration(minutes: dragging ? _dragMinutes : 0);
+    final start = slot.start.add(shift);
+    final end = slot.end.add(shift);
+    // Done sessions are history; only open ones can be dragged.
+    final canDrag = widget.onSlotMoved != null && !isDone;
 
+    // Filled with the category's colour, so the kind of work reads at a
+    // glance. Exceptions: a proposal is a light outline until it's kept; a
+    // finished one fades to a wash.
+    final solid = !isProposed && !isDone;
+    final card = isProposed
+        ? theme.colorScheme.surface.withValues(alpha: 0.55)
+        : isDone
+        ? Color.alphaBlend(
+            accent.withValues(alpha: isDark ? 0.28 : 0.22),
+            theme.scaffoldBackgroundColor,
+          )
+        : accent;
+    final ink = solid
+        ? CategoryPalette.onFill(context)
+        : theme.colorScheme.onSurface.withValues(alpha: isDone ? 0.55 : 1);
+
+    // Statuses worth a pill of their own, most important first.
+    final notes = <(String, Key?)>[
+      if (isProposed)
+        ('Proposed · tap to keep or change', const ValueKey('proposed'))
+      else if (isOnHold)
+        ('On hold — did you finish?', const ValueKey('on-hold'))
+      else if (isRunning)
+        ('In progress', null),
+      if (sessionCount > 1) ('Session $sessionIndex of $sessionCount', null),
+    ];
+
+    final top = geo.top + (dragging ? _offsetForMinute(_dragMinutes) : 0);
     return Positioned(
-      top: geo.top,
-      left: _labelWidth + _gapWidth + 2,
-      right: 2,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => widget.onSlotTap(slot),
-          onLongPress: () => widget.onSlotLongPress(slot),
-          child: Container(
-            height: geo.height,
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: isRunning
-                    ? accent
-                    : accent.withValues(alpha: isDone ? 0.2 : 0.4),
-                width: isRunning ? 2 : 1,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.06),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                // The accent pill carries the category colour without
-                // swamping the card.
-                //
-                // Inset and fully rounded, rather than the flush full-height
-                // spine this used to be. A flush spine has to match the card's
-                // *inner* corner radius — the outer 14 minus the border width —
-                // and that border grows from 1 to 2 while a session is running,
-                // so the two could never stay in step. Worse, the card paints a
-                // rounded `BoxDecoration` but does not clip its children, so
-                // the spine simply painted straight through the corner. Letting
-                // the pill float inside the padding takes it out of the
-                // corner's geometry altogether.
-                const SizedBox(width: 8),
-                Container(
-                  width: 4,
-                  // Centred by the Row, so this only has to be shorter than the
-                  // card; the inset then falls out evenly top and bottom at any
-                  // block height. Floored so the shortest blocks still show a
-                  // recognisable mark rather than a dot.
-                  height: (geo.height - 20).clamp(10.0, double.infinity),
-                  decoration: BoxDecoration(
-                    color: isDone ? accent.withValues(alpha: 0.35) : accent,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: compact
-                      ? Row(
-                          children: [
-                            Expanded(child: _title(theme, slot, isDone, 13)),
-                            const SizedBox(width: 6),
-                            Text(
-                              timeLabel,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurface.withValues(
-                                  alpha: 0.5,
-                                ),
-                                fontSize: 10,
-                              ),
-                            ),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  CategoryPalette.iconOf(slot.category),
-                                  size: 13,
-                                  color: accent,
-                                ),
-                                const SizedBox(width: 5),
-                                Expanded(
-                                  child: _title(theme, slot, isDone, 14),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                Text(
-                                  timeLabel,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurface
-                                        .withValues(alpha: 0.55),
-                                  ),
-                                ),
-                                if (sessionCount > 1) ...[
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'session $sessionIndex of $sessionCount',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: accent.withValues(alpha: 0.9),
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 10, left: 4),
-                  child: Icon(
-                    isDone
-                        ? Icons.check_circle
-                        : isRunning
-                        ? Icons.play_circle_fill
-                        : Icons.radio_button_unchecked,
-                    size: 18,
-                    color: isDone
-                        ? accent
-                        : isRunning
-                        ? accent
-                        : theme.colorScheme.onSurface.withValues(alpha: 0.25),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _title(
-    ThemeData theme,
-    ScheduledSlotDto slot,
-    bool isDone,
-    double size,
-  ) {
-    return Text(
-      slot.title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium?.copyWith(
-        fontWeight: FontWeight.w600,
-        fontSize: size,
-        color: isDone
-            ? theme.colorScheme.onSurface.withValues(alpha: 0.4)
-            : theme.colorScheme.onSurface,
-        decoration: isDone ? TextDecoration.lineThrough : null,
-        decorationColor: theme.colorScheme.onSurface.withValues(alpha: 0.4),
-      ),
-    );
-  }
-
-  Widget _buildNowLine(
-    ThemeData theme,
-    int currentMinuteOfDay,
-    int rangeStartMinute,
-    int rangeEndMinute,
-  ) {
-    final clamped = currentMinuteOfDay.clamp(rangeStartMinute, rangeEndMinute);
-    final top = _offsetForMinute(clamped - rangeStartMinute);
-
-    return Positioned(
-      // Half the 14px dot, so the marker's centre is the current minute.
-      top: top - 7,
+      top: top,
       left: 0,
       right: 0,
+      height: geo.height,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(width: _labelWidth),
-          const SizedBox(width: _gapWidth),
-          Container(
-            width: 14,
-            height: 14,
-            decoration: BoxDecoration(
-              color: kNowAccent,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: kNowAccent.withValues(alpha: 0.5),
-                  blurRadius: 10,
-                  spreadRadius: 2,
+          // Start time, bold, beside the card (the hour label it would
+          // collide with is hidden — see _labelHidden). Hidden itself when
+          // the now pill sits on it.
+          SizedBox(
+            width: _labelWidth,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                hideStart ? '' : _hhmm(start),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface.withValues(
+                    alpha: isDone ? 0.4 : 0.9,
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
-          const SizedBox(width: 4),
+          // The rail: the session's length, in its category colour.
+          Container(
+            width: _railWidth,
+            margin: const EdgeInsets.only(right: _gapWidth - _railWidth + 4),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: isDone ? 0.35 : 1),
+              borderRadius: BorderRadius.circular(_railWidth / 2),
+            ),
+          ),
           Expanded(
-            child: Container(
-              height: 3,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    kNowAccent,
-                    // The same colour at zero alpha, written out so the
-                    // gradient stays const.
-                    Color(0x00FF8FA3),
-                  ],
+            child: GestureDetector(
+              key: ValueKey('slot-${slot.slotId}'),
+              onLongPressStart: (_) {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _draggingSlotId = slot.slotId;
+                  _dragDy = 0;
+                });
+              },
+              onLongPressMoveUpdate: canDrag
+                  ? (d) {
+                      final before = _dragMinutes;
+                      setState(() => _dragDy = d.offsetFromOrigin.dy);
+                      if (_dragMinutes != before) {
+                        HapticFeedback.selectionClick();
+                      }
+                    }
+                  : null,
+              onLongPressEnd: (_) {
+                final minutes = _dragMinutes;
+                setState(() {
+                  _draggingSlotId = null;
+                  _dragDy = 0;
+                });
+                if (minutes == 0 || !canDrag) {
+                  widget.onSlotLongPress(slot);
+                } else {
+                  widget.onSlotMoved!(
+                    slot,
+                    slot.start.add(Duration(minutes: minutes)),
+                  );
+                }
+              },
+              onLongPressCancel: () => setState(() {
+                _draggingSlotId = null;
+                _dragDy = 0;
+              }),
+              child: AnimatedScale(
+                scale: dragging ? 1.03 : 1,
+                duration: const Duration(milliseconds: 120),
+                child: Material(
+                  color: Colors.transparent,
+                  elevation: dragging ? 8 : 0,
+                  shadowColor: Colors.black.withValues(alpha: 0.3),
+                  shape: AppShapes.squircle(_cardRadius),
+                  child: InkWell(
+                    customBorder: AppShapes.squircle(_cardRadius),
+                    onTap: () => widget.onSlotTap(slot),
+                    child: Container(
+                      height: geo.height,
+                      decoration: AppShapes.decoration(
+                        radius: _cardRadius,
+                        color: card,
+                        side: isProposed
+                            ? BorderSide(color: accent, width: 1.5)
+                            : BorderSide.none,
+                        // A faint lift off the light ground; none on dark,
+                        // where the card is already a tone step up. Now/next
+                        // glows orange instead.
+                        shadows: [
+                          if (highlighted)
+                            BoxShadow(
+                              color: kNowAccent.withValues(alpha: 0.35),
+                              blurRadius: 12,
+                            )
+                          else if (!isProposed && !isDark)
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.06),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                        ],
+                      ),
+                      // Now/next: an orange outline drawn over the card, so it takes
+                      // no room from what's inside.
+                      foregroundDecoration: highlighted
+                          ? AppShapes.decoration(
+                              radius: _cardRadius,
+                              side: const BorderSide(
+                                color: kNowAccent,
+                                width: 3,
+                              ),
+                            )
+                          : null,
+                      child: ClipRect(
+                        child: _sessionContent(
+                          theme,
+                          slot,
+                          geo.height,
+                          ink: ink,
+                          start: start,
+                          end: end,
+                          notes: notes,
+                          isDone: isDone,
+                          isRunning: isRunning,
+                          isOnHold: isOnHold,
+                          onColor: solid,
+                          badge: badge,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -826,10 +1015,656 @@ class _TimelineViewState extends State<TimelineView> {
     );
   }
 
+  /// What goes inside a session card, by how tall it is: one line for a short
+  /// session, time + title for a half hour, and the full card (time, big
+  /// title, pills, deadline) from about an hour.
+  Widget _sessionContent(
+    ThemeData theme,
+    ScheduledSlotDto slot,
+    double height, {
+    required Color ink,
+    required DateTime start,
+    required DateTime end,
+    required List<(String, Key?)> notes,
+    required bool isDone,
+    required bool isRunning,
+    required bool isOnHold,
+    required bool onColor,
+    String? badge,
+  }) {
+    final time = '${_ampm(start)} – ${_ampm(end)}';
+    final muted = ink.withValues(alpha: onColor ? 0.75 : 0.6);
+    // From google_fonts directly (in AppType): copying the theme's regular
+    // face with a heavier weight doesn't load the heavy cut.
+    TextStyle titleStyle(double size) =>
+        AppType.cardTitle(size: size, color: ink).copyWith(
+          decoration: isDone ? TextDecoration.lineThrough : null,
+          decorationColor: ink,
+        );
+    final timeStyle = theme.textTheme.labelSmall?.copyWith(
+      color: muted,
+      fontWeight: FontWeight.w600,
+      fontSize: 11,
+    );
+    final statusIcon = isDone
+        ? Icons.check_circle
+        : isRunning
+        ? Icons.play_circle_fill
+        : isOnHold
+        ? Icons.pause_circle_outline
+        : null;
+    final risk = slot.isHighRisk && !isDone && !isRunning;
+
+    Widget trailing() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (badge != null)
+          Container(
+            key: ValueKey('badge-$badge'),
+            margin: const EdgeInsets.only(left: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(
+              color: kNowAccent,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            // Tight line height: the badge mustn't make its row taller.
+            child: Text(
+              badge,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: kOnNowAccent,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+                height: 1.2,
+              ),
+            ),
+          ),
+        if (risk)
+          Tooltip(
+            message: 'Likely to be put off',
+            child: Semantics(
+              label: 'Likely to be put off',
+              child: Container(
+                key: const ValueKey('risk-dot'),
+                width: 8,
+                height: 8,
+                margin: const EdgeInsets.only(left: 6),
+                decoration: BoxDecoration(
+                  color: onColor ? ink : theme.colorScheme.error,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ),
+        if (statusIcon != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Icon(statusIcon, size: 18, color: ink),
+          ),
+      ],
+    );
+
+    if (height < 48) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                slot.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: titleStyle(14),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(time, style: timeStyle?.copyWith(fontSize: AppSize.caption)),
+            trailing(),
+          ],
+        ),
+      );
+    }
+
+    final priorityPill = _pill(
+      theme,
+      'Priority: ${PriorityLevel.fromStored(slot.priority).label}',
+      onColor: onColor,
+    );
+    // Status first: when only one row fits, "On hold — did you finish?"
+    // matters more than the priority.
+    final pills = [
+      for (final (text, key) in notes)
+        _pill(theme, text, key: key, onColor: onColor),
+      priorityPill,
+    ];
+    final deadline = slot.deadline;
+    final deadlineText = deadline == null
+        ? null
+        : Text(
+            'Deadline: ${DateFormat('h:mm a, d MMM').format(deadline)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: ink,
+              fontWeight: FontWeight.w600,
+            ),
+          );
+
+    if (height < 96) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    slot.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: titleStyle(16),
+                  ),
+                ),
+                trailing(),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              [time, if (notes.isNotEmpty) notes.first.$1].join('  ·  '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: timeStyle,
+              key: notes.isNotEmpty ? notes.first.$2 : null,
+            ),
+            if (height >= 84) ...[
+              const SizedBox(height: 6),
+              _PillRows(pills: [priorityPill], onColor: onColor, maxRuns: 1),
+            ],
+          ],
+        ),
+      );
+    }
+
+    // Tall enough for a two-line title and the pills on their own row, with
+    // the deadline in the bottom-right corner (the mockup's card); otherwise
+    // one title line, and the pills share a row with a short "Due …".
+    final roomy = height >= 150;
+    final pillRow = _PillRows(pills: pills, onColor: onColor, maxRuns: 1);
+    final deadlineStyle = theme.textTheme.labelMedium?.copyWith(
+      color: ink,
+      fontWeight: FontWeight.w600,
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // A second title line only if a row of pills still fits under it,
+          // so a long title never pushes "On hold — did you finish?" out.
+          var titleLines = 1;
+          if (roomy) {
+            final scaler = MediaQuery.textScalerOf(context);
+            double measure(String text, TextStyle? style, int lines) {
+              final p = TextPainter(
+                text: TextSpan(text: text, style: style),
+                textDirection: Directionality.of(context),
+                textScaler: scaler,
+                maxLines: lines,
+                ellipsis: '…',
+              )..layout(maxWidth: box.maxWidth);
+              final h = p.height;
+              p.dispose();
+              return h;
+            }
+
+            final timeRow = math.max(measure(time, timeStyle, 1), 18.0);
+            final title2 = measure(slot.title, titleStyle(21), 2);
+            final due = deadline == null
+                ? 0.0
+                : measure('Deadline', deadlineStyle, 1);
+            final left = box.maxHeight - timeRow - 3 - title2 - 8 - due;
+            if (left >= _PillRows.heightOf(context, onColor: onColor)) {
+              titleLines = 2;
+            }
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  // One line always (big text sizes made it wrap beside
+                  // the status icon); shrinks a little rather than wrapping.
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(time, style: timeStyle, maxLines: 1),
+                    ),
+                  ),
+                  trailing(),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                slot.title,
+                maxLines: titleLines,
+                overflow: TextOverflow.ellipsis,
+                style: titleStyle(21),
+              ),
+              const SizedBox(height: 8),
+              if (roomy) ...[
+                // As many whole rows of pills as fit above the deadline (a long
+                // status pill wraps; big text makes every pill taller).
+                Expanded(
+                  child: _PillRows(pills: pills, onColor: onColor),
+                ),
+                if (deadlineText != null)
+                  Align(alignment: Alignment.bottomRight, child: deadlineText),
+              ] else
+                Row(
+                  children: [
+                    Expanded(child: pillRow),
+                    if (deadline != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        'Due ${_shortDue(deadline, slot.start)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: ink,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// "5:00 PM" when due the same day as the session, else "15 Dec".
+  static String _shortDue(DateTime due, DateTime on) => isSameDate(due, on)
+      ? DateFormat('h:mm a').format(due)
+      : DateFormat('d MMM').format(due);
+
+  /// A small white pill, like the mockup's "Priority: Medium".
+  Widget _pill(ThemeData theme, String text, {Key? key, bool onColor = false}) {
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: onColor || !isDark
+            ? Colors.white
+            : Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+        border: onColor || isDark
+            ? null
+            : Border.all(color: Palette.ink.withValues(alpha: 0.12)),
+      ),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: onColor || !isDark ? Palette.ink : Palette.mist,
+        ),
+      ),
+    );
+  }
+
+  /// "Now": the time in an orange pill in the time column, centred on a
+  /// slim orange line that runs across the day, with a live dot where the
+  /// line meets it.
+  Widget _buildNowLine(
+    ThemeData theme,
+    int currentMinuteOfDay,
+    int rangeStartMinute,
+    int rangeEndMinute,
+  ) {
+    final clamped = currentMinuteOfDay.clamp(rangeStartMinute, rangeEndMinute);
+    final top = _offsetForMinute(clamped - rangeStartMinute);
+    final label =
+        '${(currentMinuteOfDay ~/ 60).toString().padLeft(2, '0')}:'
+        '${(currentMinuteOfDay % 60).toString().padLeft(2, '0')}';
+    return Positioned(
+      key: const ValueKey('now-line'),
+      top: top - _NowMarker.height / 2,
+      // The pill's text lines up with the hour labels above and below it.
+      left: -_NowMarker.pillPad,
+      right: 0,
+      height: _NowMarker.height,
+      child: _NowMarker(
+        label: label,
+        dotX: _NowMarker.pillPad + _labelWidth + _gapWidth / 2,
+      ),
+    );
+  }
+
+  /// A task due at this minute: a thin red line, "Due 18:00 · X" at its right.
+  Widget _buildDeadlineLine(
+    ThemeData theme,
+    TimelineDeadline deadline,
+    int rangeStartMinute,
+  ) {
+    final minute = deadline.at.hour * 60 + deadline.at.minute;
+    return _markerLine(
+      theme,
+      top: _offsetForMinute(minute - rangeStartMinute),
+      color: theme.colorScheme.error,
+      thickness: 1.5,
+      label: 'Due ${_hhmm(deadline.at)} · ${deadline.title}',
+      // At the right end: Enzo's button sits over the left of the timeline
+      // and hid the label there.
+      alignEnd: true,
+      key: ValueKey('deadline-${deadline.taskId}'),
+    );
+  }
+
+  /// A full-width line at [top] with small triangles at both ends and a bold
+  /// [label] just above its left end (or its right end, with [alignEnd]).
+  Widget _markerLine(
+    ThemeData theme, {
+    required double top,
+    required Color color,
+    required double thickness,
+    required String label,
+    bool alignEnd = false,
+    Key? key,
+  }) {
+    const notch = 7.0;
+    return Positioned(
+      key: key,
+      top: top - 18 - thickness / 2,
+      left: -16,
+      right: -16,
+      height: 18 + thickness + notch,
+      child: IgnorePointer(
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: 16,
+              right: 16,
+              top: 0,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: alignEnd ? TextAlign.right : TextAlign.left,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 18,
+              height: thickness,
+              child: ColoredBox(color: color),
+            ),
+            Positioned(
+              left: 0,
+              top: 18 + thickness / 2 - notch / 2,
+              child: CustomPaint(
+                size: const Size(notch, notch),
+                painter: _NotchPainter(color, pointsRight: true),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              top: 18 + thickness / 2 - notch / 2,
+              child: CustomPaint(
+                size: const Size(notch, notch),
+                painter: _NotchPainter(color, pointsRight: false),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "11:30 AM", for inside the cards.
+  static String _ampm(DateTime d) => DateFormat('h:mm a').format(d);
+
   static String _hhmm(DateTime d) =>
       '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
   double _offsetForMinute(int minuteInRange) {
     return (minuteInRange / 60) * _hourHeight;
+  }
+}
+
+/// A task due on the day the timeline is drawing.
+/// Session pills in rows, showing only whole rows: as many as fit the space
+/// given (and at most [maxRuns]). The rest are hidden rather than cut in half
+/// or pushed out of the card.
+class _PillRows extends StatelessWidget {
+  const _PillRows({required this.pills, required this.onColor, this.maxRuns});
+
+  final List<Widget> pills;
+  final bool onColor;
+  final int? maxRuns;
+
+  static const _gap = 6.0;
+
+  /// One pill's height at the current text size, matching
+  /// `_TimelineViewState._pill`: text, 3pt padding above and below, and a
+  /// 1pt border where it has one.
+  static double heightOf(BuildContext context, {required bool onColor}) {
+    final theme = Theme.of(context);
+    final painter = TextPainter(
+      text: TextSpan(
+        text: 'Ag',
+        style: theme.textTheme.labelSmall?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final bordered = !onColor && theme.brightness != Brightness.dark;
+    final height = painter.height + 6 + (bordered ? 2 : 0);
+    painter.dispose();
+    return height;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pillHeight = heightOf(context, onColor: onColor);
+        var runs = maxRuns ?? 1 << 20;
+        if (constraints.maxHeight.isFinite) {
+          final fit = ((constraints.maxHeight + _gap) / (pillHeight + _gap))
+              .floor();
+          if (fit < runs) runs = fit;
+        }
+        if (runs <= 0 || pills.isEmpty) return const SizedBox.shrink();
+        return Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            height: runs * pillHeight + (runs - 1) * _gap,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: _gap,
+              clipBehavior: Clip.hardEdge,
+              children: pills,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class TimelineDeadline {
+  const TimelineDeadline({
+    required this.taskId,
+    required this.title,
+    required this.at,
+  });
+
+  final String taskId;
+  final String title;
+
+  /// IST wall clock.
+  final DateTime at;
+}
+
+/// The small triangle at each end of a marker line.
+class _NotchPainter extends CustomPainter {
+  const _NotchPainter(this.color, {required this.pointsRight});
+
+  final Color color;
+  final bool pointsRight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = pointsRight
+        ? (Path()
+            ..moveTo(0, 0)
+            ..lineTo(size.width, size.height / 2)
+            ..lineTo(0, size.height))
+        : (Path()
+            ..moveTo(size.width, 0)
+            ..lineTo(0, size.height / 2)
+            ..lineTo(size.width, size.height));
+    canvas.drawPath(path..close(), Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_NotchPainter old) =>
+      old.color != color || old.pointsRight != pointsRight;
+}
+
+/// The now marker's parts. Its own widget for the dot's pulse, which runs
+/// only while it's on screen and not at all under Reduce Motion.
+class _NowMarker extends StatefulWidget {
+  const _NowMarker({required this.label, required this.dotX});
+
+  /// "23:28", 24-hour like the hour labels.
+  final String label;
+
+  /// Where the dot sits: in the gap between the time column and the cards.
+  final double dotX;
+
+  static const double height = 22;
+
+  /// The pill's horizontal padding; the marker is shifted left by it.
+  static const double pillPad = 6;
+
+  @override
+  State<_NowMarker> createState() => _NowMarkerState();
+}
+
+class _NowMarkerState extends State<_NowMarker>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (still) {
+      _pulse.stop();
+      _pulse.value = 0;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const h = _NowMarker.height;
+    return IgnorePointer(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // The line, from the dot to the right edge.
+          Positioned(
+            left: widget.dotX,
+            right: 0,
+            top: h / 2 - 1,
+            height: 2,
+            child: const ColoredBox(color: kNowAccent),
+          ),
+          // The dot, with a ring that grows and fades: the only thing on the
+          // timeline that moves, so "now" reads as live.
+          Positioned(
+            left: widget.dotX - 12,
+            top: h / 2 - 12,
+            width: 24,
+            height: 24,
+            child: AnimatedBuilder(
+              animation: _pulse,
+              builder: (context, _) {
+                final t = Curves.easeOut.transform(_pulse.value);
+                return Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      width: 8 + 14 * t,
+                      height: 8 + 14 * t,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: kNowAccent.withValues(alpha: 0.35 * (1 - t)),
+                      ),
+                    ),
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: kNowAccent,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          // The time, on the line.
+          Positioned(
+            left: 0,
+            top: 0,
+            height: h,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: _NowMarker.pillPad,
+              ),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: kNowAccent,
+                borderRadius: BorderRadius.circular(h / 2),
+              ),
+              child: Text(
+                widget.label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: kOnNowAccent,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

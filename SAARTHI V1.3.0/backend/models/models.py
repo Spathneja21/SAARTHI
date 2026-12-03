@@ -1,9 +1,9 @@
 import uuid
 from datetime import date, datetime, timezone
 from core.tz import IST, now as ist_now
-from sqlalchemy import String, Boolean, Date, DateTime, Integer, Float, Text, JSON, Enum as SAEnum
+from sqlalchemy import String, Boolean, Date, DateTime, Integer, Float, Text, JSON, Enum as SAEnum, exists
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column
 from sqlalchemy.types import TypeDecorator
 import enum
 
@@ -265,6 +265,13 @@ class ScheduledSlot(Base):
     created_by: Mapped[str] = mapped_column(
         String(20), default="ai"
     )  # "ai" or "user"
+
+    # What the planner thought of this placement, kept so the app can explain it
+    # after a reload. Null for hand-booked slots and for rows planned before these
+    # columns existed.
+    behavioral_score: Mapped[float | None] = mapped_column(Float)       # 0-100
+    completion_prob: Mapped[float | None] = mapped_column(Float)        # 0-1
+    procrastination_risk: Mapped[float | None] = mapped_column(Float)   # 0-1
     created_at: Mapped[datetime] = mapped_column(
         ISTDateTime,
         default=lambda: ist_now(),
@@ -319,6 +326,19 @@ class FixedCommitment(Base):
         ISTDateTime, default=lambda: ist_now()
     )
 
+
+# ── Derived columns ────────────────────────────────────────────────────────────
+
+# Whether the task currently holds a place on the calendar. Status cannot answer
+# this: planning moves a task to SCHEDULED, but clearing the schedule deletes its
+# slots and the state machine has no way back to DRAFT. Without this the app lost
+# such tasks from its Unplanned list while the planner still picked them up.
+# Evaluated inside the same SELECT that loads the task, so it is never stale on read.
+Task.has_active_slot = column_property(
+    exists()
+    .where(ScheduledSlot.task_id == Task.id, ScheduledSlot.is_active == True)  # noqa: E712
+    .correlate_except(ScheduledSlot)
+)
 # ── Notifications ──────────────────────────────────────────────────────────────
 
 class NotificationKind(str, enum.Enum):

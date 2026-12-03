@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2 x 2. Updated every 30 minutes so Enzo's face follows the time of day. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/enzo_widget_small_description"
+    android:initialLayout="@layout/enzo_widget_small"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:previewImage="@drawable/enzo_face_day"
+    android:previewLayout="@layout/enzo_widget_small"
+    android:resizeMode="none"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

@@ -36,6 +36,7 @@ def chunk_task(task: Task, config: SchedulerConfig = DEFAULT_CONFIG) -> list[Chu
             deadline=task.deadline,
             is_final=True,
             break_after=brk,
+            priority=task.priority,
         ))
         return chunks
 
@@ -62,6 +63,7 @@ def chunk_task(task: Task, config: SchedulerConfig = DEFAULT_CONFIG) -> list[Chu
                 deadline=prev.deadline,
                 is_final=True,
                 break_after=new_brk,
+                priority=prev.priority,
             )
             break
 
@@ -77,6 +79,7 @@ def chunk_task(task: Task, config: SchedulerConfig = DEFAULT_CONFIG) -> list[Chu
             deadline=task.deadline,
             is_final=is_final,
             break_after=brk,
+            priority=task.priority,
         ))
 
         remaining -= piece

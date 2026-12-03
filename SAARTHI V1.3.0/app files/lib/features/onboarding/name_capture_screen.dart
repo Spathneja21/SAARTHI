@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/data/models/user_profile.dart';
 import '../../core/data/stores/user_profile_store.dart';
 import '../../core/services/auth_service.dart';
-import '../../shared/widgets/soft_blob.dart';
 import '../home/home_screen.dart';
 import 'pages/name_page.dart';
 
@@ -71,27 +70,10 @@ class _NameCaptureScreenState extends State<NameCaptureScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
         child: Stack(
           children: [
-            Positioned(
-              top: -120,
-              left: -80,
-              child: SoftBlob(
-                size: 220,
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
-            Positioned(
-              bottom: -120,
-              right: -80,
-              child: SoftBlob(
-                size: 240,
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
             Column(
               children: [
                 Expanded(

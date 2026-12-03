@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="enzo_widget_wide_name">Ask Enzo</string>
+    <string name="enzo_widget_small_name">Enzo</string>
+    <string name="enzo_widget_description">Talk to Enzo from your home screen. Tap the mic to start speaking.</string>
+    <string name="enzo_widget_small_description">Open Enzo\'s chat from your home screen.</string>
+    <string name="enzo_widget_prompt">How can I help you today?</string>
+    <string name="enzo_widget_ask">Ask Enzo</string>
+    <string name="enzo_widget_mic">Talk to Enzo</string>
+    <string name="enzo_widget_face">Enzo</string>
+</resources>

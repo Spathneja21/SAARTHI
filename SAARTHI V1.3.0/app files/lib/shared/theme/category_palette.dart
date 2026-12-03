@@ -1,37 +1,38 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api/dto/task_dto.dart';
+import 'palette.dart';
 
-/// Accent colours for task categories.
+/// Colours for task categories: the rail beside a session, chips, charts,
+/// and (since 3 Dec 2026) the session cards themselves, filled solid.
 ///
-/// Drawn from Apple's system palette so they sit naturally next to the app's
-/// existing Oceanic Blue (`#007AFF`, itself iOS system blue) rather than
-/// introducing a second visual language. Deep work keeps the primary blue,
-/// which makes it read as the default kind of work.
+/// The light set is deep enough for white text (WCAG AA, 4.5:1 or more on
+/// every one); the dark set is light enough for ink text (5.5:1 or more).
+/// See [onFill].
 ///
-/// Used only as a thin accent on a surface-coloured block, never as a large
-/// fill — fixed commitments own the solid blue blocks, and the distinction
-/// between "immovable" and "the scheduler put this here" has to stay obvious at
-/// a glance.
+/// Fixed commitments keep the brand navy, so Deep work is teal rather than
+/// navy: a planned session must never look like a class that can't move.
+/// No orange: that is Enzo's, and "now".
 abstract final class CategoryPalette {
+  // Retuned 30 Nov 2026 for the navy palette. 3 Dec: Deep work navy → teal,
+  // and the ochre deepened (it gave white text only 3.8:1), for solid cards.
   static const Map<TaskCategory, Color> _light = {
-    TaskCategory.deepWork: Color(0xFF007AFF), // system blue
-    TaskCategory.learning: Color(0xFF5E5CE6), // system indigo
-    TaskCategory.meeting: Color(0xFFFF9500), // system orange
-    TaskCategory.personal: Color(0xFF34C759), // system green
-    TaskCategory.health: Color(0xFFFF375F), // system pink
-    TaskCategory.admin: Color(0xFF8E8E93), // system gray
+    TaskCategory.deepWork: Color(0xFF1D6F80), // teal
+    TaskCategory.learning: Color(0xFF6B5FB5), // violet
+    TaskCategory.meeting: Color(0xFF8A6416), // ochre
+    TaskCategory.personal: Color(0xFF2F7D5B), // sage
+    TaskCategory.health: Color(0xFFB8465F), // rose
+    TaskCategory.admin: Color(0xFF6B7488), // slate
   };
 
-  /// Slightly brighter variants, matching how the theme lifts primary from
-  /// `#007AFF` to `#0A84FF` in dark mode so colours keep their punch on black.
+  /// Lighter variants, so they keep their punch on the dark background.
   static const Map<TaskCategory, Color> _dark = {
-    TaskCategory.deepWork: Color(0xFF0A84FF),
-    TaskCategory.learning: Color(0xFF7D7AFF),
-    TaskCategory.meeting: Color(0xFFFF9F0A),
-    TaskCategory.personal: Color(0xFF30D158),
-    TaskCategory.health: Color(0xFFFF375F),
-    TaskCategory.admin: Color(0xFF98989D),
+    TaskCategory.deepWork: Color(0xFF5FB3C4), // teal
+    TaskCategory.learning: Color(0xFFA197E3),
+    TaskCategory.meeting: Color(0xFFDDB25A),
+    TaskCategory.personal: Color(0xFF6CC29A),
+    TaskCategory.health: Color(0xFFE58399),
+    TaskCategory.admin: Color(0xFFA3ACBD),
   };
 
   static Color of(BuildContext context, TaskCategory category) {
@@ -39,6 +40,13 @@ abstract final class CategoryPalette {
     final map = isDark ? _dark : _light;
     return map[category] ?? Theme.of(context).colorScheme.primary;
   }
+
+  /// Text on a category-coloured fill: white on the deep light-mode set, ink
+  /// on the light dark-mode set.
+  static Color onFill(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? Palette.ink
+      : Colors.white;
 
   /// A small glyph per category, for compact blocks where the label is elided.
   static IconData iconOf(TaskCategory category) {

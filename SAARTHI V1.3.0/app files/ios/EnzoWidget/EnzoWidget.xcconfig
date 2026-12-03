@@ -1,0 +1,4 @@
+// The widget's build settings: only Flutter's generated values (the app's
+// version and build number, so the extension's match the app's). Not the
+// Pods settings the Runner configs include: the widget links none of them.
+#include "../Flutter/Generated.xcconfig"

@@ -4,16 +4,29 @@
          into a release build — so without it here, networking works while
          developing and then fails silently once released. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Voice input. Asked for at runtime the first time the mic is tapped. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Session and deadline reminders: asked for at runtime on Android 13+,
+         and re-scheduled after a reboot, which clears pending alarms. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Calendar pairing (Settings → Google Calendar) only reads events.
+         WRITE is declared because device_calendar_plus refuses a full-access
+         request without it; both are one permission group, so the user sees
+         a single prompt, and Saarthi never writes. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR"/>
+    <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
 
     <!-- usesCleartextTraffic: the local backend is served over plain http://.
          Android 9+ blocks cleartext by default, and the failure surfaces as a
-         generic connection error rather than a policy rejection. Remove this
-         attribute once the backend is behind HTTPS. -->
+         generic connection error rather than a policy rejection. Debug builds
+         allow it; release builds don't (the server is HTTPS), unless built
+         with -Pcleartext=true. Set in app/build.gradle.kts. -->
     <application
-        android:label="saarthi"
+        android:label="Saarthi"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="${usesCleartext}">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -35,7 +48,46 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- saarthi:// links from the password-reset page and the home-screen
+                 widgets, handled by the app_links plugin (so Flutter's own deep
+                 linking is off). -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="saarthi" />
+            </intent-filter>
         </activity>
+        <!-- Enzo's home-screen widgets (EnzoWidgets.kt). Taps open saarthi://chat. -->
+        <receiver android:name=".EnzoWideWidget" android:exported="false"
+            android:label="@string/enzo_widget_wide_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/enzo_widget_wide_info" />
+        </receiver>
+        <receiver android:name=".EnzoSmallWidget" android:exported="false"
+            android:label="@string/enzo_widget_small_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/enzo_widget_small_info" />
+        </receiver>
+        <!-- flutter_local_notifications: fire scheduled reminders, restore them
+             after a reboot, and deliver taps on their action buttons. -->
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -48,9 +100,20 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- Android 11+ hides other apps unless declared: without this the
+             speech recogniser service is invisible and speech_to_text reports
+             speech as unavailable. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Settings → Contact support opens the email app. -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO"/>
+            <data android:scheme="mailto"/>
         </intent>
     </queries>
 </manifest>

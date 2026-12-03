@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4 x 1, stretchable sideways. Updated every 30 minutes (the shortest
+     Android allows) so Enzo's face follows the time of day. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/enzo_widget_description"
+    android:initialLayout="@layout/enzo_widget_wide"
+    android:minWidth="250dp"
+    android:minHeight="60dp"
+    android:minResizeWidth="180dp"
+    android:previewImage="@drawable/enzo_face_happy"
+    android:previewLayout="@layout/enzo_widget_wide"
+    android:resizeMode="horizontal"
+    android:targetCellWidth="4"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

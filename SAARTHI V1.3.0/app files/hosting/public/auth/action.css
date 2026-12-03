@@ -1,0 +1,123 @@
+/* Saarthi's palette and type, from lib/shared/theme/palette.dart. */
+@font-face { font-family: "Bricolage Grotesque"; font-weight: 600; font-display: swap;
+  src: url("/fonts/BricolageGrotesque-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "Geist"; font-weight: 400; font-display: swap;
+  src: url("/fonts/Geist-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Geist"; font-weight: 500; font-display: swap;
+  src: url("/fonts/Geist-Medium.ttf") format("truetype"); }
+@font-face { font-family: "Geist"; font-weight: 600; font-display: swap;
+  src: url("/fonts/Geist-SemiBold.ttf") format("truetype"); }
+
+:root {
+  --bg: #EAEDF3;        /* mist */
+  --card: #FFFFFF;
+  --ink: #1F2A3F;
+  --muted: #55657F;
+  --line: rgba(31, 42, 63, 0.14);
+  --primary: #33548A;   /* navy */
+  --on-primary: #FFFFFF;
+  --error: #D64545;
+  --focus: rgba(51, 84, 138, 0.28);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #232836;      /* night */
+    --card: #2D3445;    /* night surface */
+    --ink: #EAEDF3;
+    --muted: #A3AEC2;
+    --line: rgba(234, 237, 243, 0.14);
+    --primary: #9DC1F2; /* sky, bright */
+    --on-primary: #1F2A3F;
+    --error: #FF7B72;
+    --focus: rgba(157, 193, 242, 0.3);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 16px/1.5 "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--card);
+  border-radius: 28px;
+  padding: 28px 28px 32px;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.06), 0 12px 32px rgba(17, 24, 39, 0.08);
+  text-align: center;
+}
+
+enzo-avatar { width: 148px; display: block; margin: 0 auto 12px; }
+
+h1 {
+  font: 600 28px/1.15 "Bricolage Grotesque", "Geist", system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  margin: 0 0 6px;
+  text-wrap: balance;
+}
+p { margin: 0 0 4px; color: var(--muted); text-wrap: pretty; }
+strong { color: var(--ink); font-weight: 600; word-break: break-all; }
+
+form { display: flex; flex-direction: column; gap: 14px; margin-top: 24px; text-align: left; }
+label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 500; }
+.field { position: relative; display: block; }
+input {
+  width: 100%;
+  height: 52px;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  outline: none;
+  transition: border-color 120ms, box-shadow 120ms;
+}
+.field input { padding-right: 72px; }
+input:focus { border-color: var(--primary); box-shadow: 0 0 0 4px var(--focus); }
+.reveal {
+  position: absolute; right: 6px; top: 6px; height: 40px; padding: 0 12px;
+  font: 500 14px "Geist", system-ui, sans-serif; color: var(--primary);
+  background: none; border: 0; border-radius: 10px; cursor: pointer;
+}
+
+.button {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 52px; margin-top: 24px;
+  font: 600 16px "Geist", system-ui, sans-serif;
+  color: var(--on-primary); background: var(--primary);
+  border: 0; border-radius: 14px; text-decoration: none; cursor: pointer;
+  transition: transform 120ms, opacity 120ms;
+}
+form .button { margin-top: 8px; }
+.button:active { transform: scale(0.98); }
+.button[disabled] { opacity: 0.6; cursor: progress; }
+.link {
+  margin-top: 12px; padding: 8px;
+  font: 500 15px "Geist", system-ui, sans-serif; color: var(--primary);
+  background: none; border: 0; cursor: pointer;
+}
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.error { color: var(--error); font-weight: 500; font-size: 14px; margin: 0; }
+
+footer { font: 600 14px "Bricolage Grotesque", system-ui, sans-serif; color: var(--muted); letter-spacing: 0.02em; }
+
+[hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

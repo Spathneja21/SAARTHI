@@ -835,3 +835,685 @@ were left in place for the user to decide on.
 `git init` in that directory is the single highest-value thing to do before
 further work. The backend, by contrast, is on a `feat/flutter-integration` branch
 cut from a clean `main`.
+
+---
+
+# Phase 7 — Making the ML layer real
+
+Scope note: the reinforcement-learning slot-preference work (`update_rl_rewards`,
+`SlotPreferenceFeedback`, `/schedule/preference/move`,
+`get_user_slot_preference_bias`, and the app's move-slot path) is being built
+separately and was deliberately left untouched here.
+
+## [Phase 7.1] Diagnosis: the models had never trained, anywhere
+**Date:** 2026-09-30
+**Files:** — (investigation)
+**What:** The XGBoost and LightGBM layer had never produced a model. Every
+completion prediction was a constant 0.5, and every risk figure came from the
+count heuristic.
+**How:** Traced training end to end, confirmed against the live database, and
+diffed against the original standalone build (`/Users/wordo/Coding/Aura`,
+ignoring CRLF).
+**Why it matters:** The scheduler's slot-quality objective, the post-solve
+behavioural score and `/schedule/suggest` all *consume* these predictions. With
+the predictions constant, the ML half of every score was decoration. Root causes:
+
+- `ml_features.py` filtered `status::text IN ('completed', ...)`, but SQLAlchemy
+  stores enum **names**. `SELECT DISTINCT status::text FROM tasks` returned
+  `DRAFT`, `POSTPONED` and `SKIPPED`, so the filter matched nothing, and
+  `/ml/train` answered "not enough data" forever. The sweep's
+  "cold start ok" check accepted any 200, which hid this.
+- `ml/artifacts/` was empty, because `*.pkl` is gitignored.
+- Two meaning bugs:
+  - Training took `hour_of_day` from task *creation*, while inference scores
+    candidate *slot* hours.
+  - Training used SQL `DOW` (0 = Sunday), while inference used `weekday()`
+    (0 = Monday) — and always passed *today's* weekday.
+- Label leakage: a skip sets the label and bumps `skip_count` in the same step.
+
+The standalone build has the identical casing bug. The only thing it had that
+the integrated backend lacked was the two `.pkl` files.
+**Verified:** `SELECT DISTINCT status::text FROM tasks` → uppercase names; 28 of
+30 tasks still `DRAFT` (see 7.6).
+
+## [Phase 7.2] The original pretrained models: kept for reference, not used
+**Date:** 2026-09-30
+**Files:** `ml/artifacts/pretrained/{xgb_completion,lgbm_procrastination}.pkl`,
+`ml/artifacts/pretrained/README.md`, `.gitignore`
+**What:** Restored the standalone build's two models (SHA-1-verified copies) into
+a tracked `pretrained/` directory. **No code loads them.**
+**How:** `.gitignore` now ignores `ml/artifacts/*` but un-ignores `pretrained/`.
+The `*.pkl` rule stays for everything else.
+**Why they are not used:** They load under the current library versions (sklearn
+1.9.0; the LightGBM pickle was saved with 1.6.1). Probing them showed:
+- Only 3 of 9 features carry any weight: duration, hour and weekday. The rest
+  were constant in the training data (LightGBM `feature_infos` marks them
+  `none`).
+- Duration is in **seconds**.
+- With realistic durations, the output is almost flat: about 0.97–1.0 completion
+  and about 0.00–0.01 risk at nearly every hour.
+- One isolated dip near 14:00 would steer placement away from that hour for no
+  real reason.
+
+They would add no signal and a small distortion. The user chose to keep them for
+reference only.
+**Verified:** Loaded both in the API image; swept duration × hour × weekday.
+
+## [Phase 7.3] Model registry, honest training data, and small-data tuning
+**Date:** 2026-09-30
+**Files:**
+- `ml/registry.py` (new)
+- `ml/ml_features.py` (rewritten)
+- `ml/ml_train.py`
+- `ml/lgbm_train.py`
+- `workers/tasks.py` (`retrain_models` only)
+
+**What:**
+- App-trained models live in `ml/artifacts/user/`, with a `.meta.json` sidecar.
+  They are served only once trained on `MIN_SAMPLES` (env `ML_MIN_SAMPLES`,
+  default 50) resolved tasks, and reloaded when the file's mtime changes.
+- Feature extraction is rebuilt on SQLAlchemy enum members.
+- Added batch prediction helpers.
+
+**How:**
+- `extract_features` computes hour and weekday in Python from `started_at`, else
+  the earliest active slot, else any slot, else creation.
+- It subtracts the terminal skip's own increment from the counts.
+- `task_features()` is now the one encoder that training, `main.py` and the
+  bridge all share.
+- Training needs at least two examples of each outcome, and splits stratified.
+- Saves are write-then-rename.
+
+**Why:**
+- *Registry:* without a sample floor, the first retrain on a handful of rows
+  would replace sensible fallbacks with a model fitted to noise. The old module
+  caches were never invalidated, so a Celery retrain could not reach a running
+  API.
+- *`min_child_samples=5` for LightGBM:* its default of 20 rows per leaf made **no
+  splits at all** at app scale. `test_ml.py` caught it predicting a flat 0.5 at
+  every hour even after training "succeeded".
+- *Retrain job:* too little data is now reported as `skipped`, not raised. It
+  used to fall into Celery's retry loop.
+
+**Verified:** `test_ml.py`:
+- extraction returns 36/36 seeded rows, with hours from slots and no skip
+  leakage;
+- after training, completion is 0.92 at 10:00 vs 0.08 at 21:00;
+- risk is 0.0001 vs 0.9999;
+- `pretrained/` is unchanged by hash.
+
+## [Phase 7.4] The schedule uses the slot's weekday and the user's peak hours
+**Date:** 2026-09-30
+**Files:**
+- `services/energy.py` (new)
+- `services/cpsat_bridge.py`
+- `services/scheduler_service.py`
+- `services/analytics_service.py`
+
+**What:**
+- `compute_slot_scores` scores each distinct (weekday, hour) of the free grid
+  with one batched model call.
+- The energy curve is lifted by 0.2 across the profile's peak-focus window.
+- The duplicated `DEFAULT_ENERGY` copies are gone; the bridge's copy lacked hours
+  0-5.
+
+**Why:**
+- A week-long plan was being scored as if every day were today.
+- The behaviour profile computed `peak_focus_hour` and nothing ever read it.
+- Batching keeps planning fast once a real model is serving, even though
+  scoring by weekday means up to 7× more predictions.
+- Fixed `peak_focus_hour_end` being null when the peak is midnight (hour 0 is
+  falsy).
+
+**Verified:** `test_ml.py` energy-curve checks (including a window that wraps past
+midnight). CP-SAT still returns OPTIMAL.
+
+## [Phase 7.5] Planner scores persisted per slot, placeholders stored as null
+**Date:** 2026-09-30
+**Files:**
+- `models/models.py` (`ScheduledSlot`)
+- `core/database.py`
+- `services/cpsat_bridge.py`
+- `services/scheduler_service.py`
+
+**What:**
+- New nullable `behavioral_score`, `completion_prob` and `procrastination_risk`
+  on `scheduled_slots`, returned by `GET /schedule/day`.
+- Idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` on startup.
+
+**Why:**
+- The plan response carried these scores but was gone after a reload, so the app
+  could never explain a placement.
+- `create_all` never alters an existing table.
+- `completion_prob` is stored as **null** while no app-trained model exists: 0.5
+  is then a placeholder, and showing it as "50% likely" would present a guess as
+  a prediction.
+- The risk fallback is a real count-based estimate, so it is always stored.
+
+**Verified:**
+- The dev DB gained the three columns on API start.
+- A cold-start plan stores null completion alongside a real risk and score.
+- A live `/schedule/cpsat` followed by `/schedule/day` returned `comp None`.
+
+## [Phase 7.6] Planning moves tasks to SCHEDULED
+**Date:** 2026-09-30
+**Files:** `services/cpsat_bridge.py` (`save_assignments`)
+**What:** Tasks that are placed and still DRAFT or POSTPONED are moved to
+SCHEDULED through `transition_task`, which logs the event. PARTIALLY_DONE is
+left alone, because returning it to SCHEDULED counts as a reschedule, which is
+the user's call.
+**Why:**
+- The app's comment said planning changes statuses, but it never did: 28 of 30
+  dev tasks sat in DRAFT despite having slots.
+- `reschedule_count`, a model feature, could never move.
+**Verified:** `test_ml.py` asserts the planned task becomes SCHEDULED. The sweep's
+state-machine checks still pass.
+
+## [Phase 7.7] `/ml/status`, and training endpoints that cannot 500
+**Date:** 2026-09-30
+**Files:** `main.py`, `scripts/api_sweep.sh`
+**What:**
+- New `GET /ml/status`, returning `model_source`, `resolved_tasks`,
+  `min_samples` and model metadata.
+- `/ml/train*` return 200 "not enough data" with the real row count; with 1-9
+  rows they used to raise a 500.
+- `/ml/predict*` and the CP-SAT response include `model_source`.
+- The sweep's "cold start ok" check was replaced by body-level assertions.
+
+**Verified:** `bash scripts/api_sweep.sh` → **PASSED: 73 FAILED: 0**. Live
+`/ml/train` → "need at least 50 resolved tasks, got 3". Before this work it
+could only ever report 0.
+
+## [Phase 7.8] App: risk dot, "Why this time", and the Predictions card
+**Date:** 2026-09-30
+**Files:**
+- `[app] lib/core/api/dto/{slot_dto,ml_status_dto}.dart`
+- `[app] lib/core/data/{repositories/analytics_repository,stores/behavior_profile_store}.dart`
+- `[app] lib/features/home/{home_screen,widgets/timeline_view,widgets/task_action_sheet,widgets/insights_page}.dart`
+- tests under `[app] test/`
+
+**What:**
+- **Timeline blocks** show a small dot when a pending session's risk is ≥ 0.6,
+  the backend's own "high risk" cut-off.
+- **Tapping a block** opens the action sheet with a "Why this time" panel: the fit
+  score, the completion odds (only when a real model produced them) and a
+  risk line.
+- **Insights** gains a Predictions card: "Learning — N of 50" or "Personal".
+
+**Why:** The scores existed and were even parsed into `CpsatAssignmentDto`, but
+nothing displayed them. The status card explains why completion odds are absent
+early on, instead of leaving an unexplained gap.
+**Verified:**
+- `flutter analyze` → no issues.
+- `flutter test` → 84 pass, including 15 live integration tests against the
+  rebuilt backend.
+- The one failure, `widget_test.dart`, predates this work: it boots `SaarthiApp`
+  without Firebase and throws `[core/no-app]` at `FirebaseAuth.instance`.
+- `flutter build macos --debug` succeeds.
+
+---
+
+## [Phase 8.1] Merged the team's RL work (Spathneja21/SAARTHI, 2026-09-29)
+**Date:** 2026-09-30
+**Files:**
+- merged: `main.py`, `services/cpsat_bridge.py`, `workers/tasks.py`, `PIPELINE.md`,
+  `.env.example`
+- added: `ml/slot_bandit.py`, `docs/RL_INTEGRATION_PLAN.md`, `test_slot_bandit.py`,
+  `test_rl_loop.py`
+- fixed: `scripts/api_sweep.sh`
+
+**What:** Brought in the ten commits Ashmeen and Shubham pushed to the team repo
+on 2026-09-29 (`1c0acb2..981d035`, all under `SAARTHI V1.3.0/backend/`):
+- a Thompson-sampling slot-preference model replacing the tabular per-hour bias;
+- a feedback row logged for every AI-placed slot;
+- `/schedule/preference/move` flipping that row instead of inserting a new one;
+- rewards assigned only once a task resolves;
+- the affine remap of negative `rl_bias` onto 0-100.
+
+No app files changed in those commits.
+
+**How:**
+- Three-way merge (`git merge-file`) per file. The base was the team repo at
+  `1c0acb2`, which matches this backend as it stood before Phase 7. "Theirs" was
+  `981d035`; "ours" was this working tree.
+- Four files merged cleanly. `cpsat_bridge.py` had three conflicts:
+  1. **Imports and constants.** Kept Phase 7's shared imports (`services/energy.py`,
+     `ml_features.task_features`, the batch predictors) and added the slot-bandit
+     import, the logger and `RL_KAPPA`.
+  2. **Planning → SCHEDULED.** Both sides had independently added this, so there
+     was one copy to keep. Took **theirs**, which also moves PARTIALLY_DONE: the
+     reward job needs every placed task to reach an outcome. This supersedes the
+     PARTIALLY_DONE exclusion described in Phase 7.6.
+  3. **`compute_slot_scores`.** Phase 7's batched per-(weekday, hour) loop with the
+     peak-focus energy curve, now carrying their `[-0.15, 1.00] → [0, 100]` remap.
+     Git had spliced their loop tail (`hour_scores[h]`) onto our loop head;
+     rewritten as one loop writing `key_scores[(wd, h)]`.
+- `run_cpsat_schedule` now samples `slot_policy` once per run, passes
+  `slot_policy.bias(task_energy)` per task, and still passes the energy `curve`.
+- A snapshot of the pre-merge backend was kept outside the repo.
+
+**Why:** The RL workstream was deliberately left untouched during Phase 7 so the
+two could meet here. Those same three code paths had been changed on both sides,
+so a blind copy of either version would have silently dropped the other's fix.
+
+**Also fixed:** `api_sweep.sh` created a daily "Standup" commitment and never
+deleted it, so every run after the first failed "commitments count == 2". It
+now deletes it at the end; two leftover test rows on `e2e-alice` were
+soft-deleted through the API.
+
+**Verified:**
+- On the `aura_test` DB: `test_slot_bandit.py`, `test_rl_loop.py`, `test_ml.py`,
+  `test_pipeline.py`, `test_replan.py`, `test_no_overlap.py` and `test_tz.py` all
+  pass.
+- `bash scripts/api_sweep.sh` → **PASSED: 74 FAILED: 0**, twice in a row.
+- `flutter test test/api_integration_test.dart` → 15/15 against the rebuilt API.
+
+## [Phase 8.2] Cleared tasks vanished from Unplanned but were still planned
+**Date:** 2026-09-30
+**Files:**
+- `models/models.py` (`Task.has_active_slot`)
+- `schemas/schemas.py` (`TaskRead`)
+- `[app] lib/core/api/dto/task_dto.dart`
+- `[app] lib/core/data/stores/task_store.dart`
+- `test_pipeline.py`
+
+**What:** Unplanned is now decided by whether a task **has an active slot**, not by
+its status.
+- Every `TaskRead` carries `has_active_slot`.
+- The app's Unplanned list is the set of plannable tasks (draft, scheduled,
+  postponed, partially done — the same filter `run_cpsat_schedule` uses) with no
+  slot.
+
+**How:** `has_active_slot` is a `column_property` over an `EXISTS` subquery on
+active `scheduled_slots`, so it is computed in the same SELECT that loads the task
+and cannot be stale on read. The app falls back to the old status rule if the
+field is absent.
+**Why:** Found by the user in the running app.
+- Since Phases 7.6 and 8.1, planning moves tasks to SCHEDULED.
+- "Clear schedule" deletes the slots, but the state machine has no
+  SCHEDULED → DRAFT transition, so the tasks stayed SCHEDULED.
+- The app's Unplanned filter only accepted draft and postponed, so cleared tasks
+  disappeared from the list. "Plan my day" still selected them, because the
+  planner includes SCHEDULED, so they reappeared on the timeline apparently from
+  nowhere.
+- Forcing the status back would have bypassed the state machine and erased
+  `partially_done`; asking whether a slot exists answers the real question.
+
+**Open question for the RL work:** clearing deletes slots but leaves their
+`SlotPreferenceFeedback` rows at `was_kept=True`. A cleared-then-completed task
+would therefore earn the +20 "kept AURA's slot" reward for a slot the user
+removed.
+**Verified:**
+- New `test_pipeline.py` check: plan → clear → the task is still `scheduled` with
+  `has_active_slot=False`.
+- All backend tests pass, and `api_sweep.sh` → 74/0.
+- On the simulator, the dashboard shows "2 tasks are waiting for a time slot" for
+  the user's two cleared tasks.
+
+## [Phase 9] Merged Shubham's intents, notifications and energy work (Spathneja21/SAARTHI, 2026-11-28)
+**Date:** 2026-11-28
+**Source:** `Spathneja21/SAARTHI` main `afd1aec..d242ce6`, folder `SAARTHI V1.3.0/backend/`.
+That folder is a fork of this repo, so it was merged three-way (`git merge-file`)
+with the `afd1aec` snapshot as the base. Branch: `integrate/team-v1.3`.
+
+**What came in:**
+- **Intents** (`intents.md`):
+  - `POST /tasks` with `fixed_start` (pinned, `409` on a clash).
+  - `POST /tasks/{id}/reschedule`, taking exactly one of:
+    - `new_start`
+    - `reason`: `new_task` 0, `not_feeling` −5, `unknown` −2.5
+    - `deadline`
+  - `POST /tasks/{id}/abandon`. Within 15 minutes of adding the task it asks "added by mistake?" first.
+  - Only `title` is required on `POST /tasks`. The defaults are admin / medium / 120 min.
+- **Rewards:** written immediately (`task_service.score_outcome`). The nightly
+  `update_rl_rewards` only scores rows that still have no reward, so it is now a
+  safety net and nothing is counted twice.
+- **Notifications:** the `notifications` table, and `GET /notifications?scope=due|upcoming|all`
+  with `seen`, `dismiss` and `respond`.
+  - Deadline reminders at 1 day / 3 h / 1 h before (`services/notification_service.py`).
+  - "Did you finish?" completion checks, which stretch the task by 30 min on snooze or after
+    10 unanswered minutes, and put it on hold after 2 h (`services/completion_service.py`).
+- **Energy:** a personal per-weekday energy curve (`ml/energy_curve.py`), `RL_WEIGHT`
+  0.15 → 0.35, and the bandit's `HOUR_PRIOR_STD` 0.25 → 0.6 (`docs/PERSONAL_ENERGY_PLAN.md`,
+  `docs/SLOT_BANDIT_MATH.md`).
+- **Planner:** CP-SAT now runs in passes. Deadline tasks go first, jointly or
+  earliest-deadline-first, whichever misses fewer; then tasks without a deadline.
+  The response carries `phases` and `task_trace`.
+- **Chat panel:** `/voice/understand`, `/voice/audio` and `/voice/confirm` (`services/voice_service.py`, Gemini).
+- **Agent:** `/agent/parse` and `/agent/execute` (`agent/command_parser.py`, `agent/executor.py`).
+  The other `agent/*.py` files (Whisper, flan-t5, pocket_tts, `winsound`) are standalone
+  scripts that the API never imports.
+- **Debugging:** `/debug/clock`, and the Streamlit dashboard grew by +809 lines.
+- `voice/*` was byte-identical to our own voice work, so it needed no merge.
+
+**Resolved by hand:**
+- **`services/cpsat_bridge.py::compute_slot_scores`**: combines our batched,
+  registry-gated ML calls with their per-weekday curves, `slot_score` and the per-hour
+  breakdown. As merged, their code called `_get_ml_scores(task, hour)` with two arguments,
+  but ours takes three.
+- **`save_assignments`**: now gets the weekly curves and scores each slot with its own
+  weekday's curve, as the solver does.
+- **Energy source**: `ml/energy_curve.py` is the only one, and `ENERGY_REQUIREMENT` moved there.
+  - Our `DEFAULT_ENERGY` values were kept. Theirs had `0: 0.5`, left over from the old bridge copy.
+  - `services/energy.py` only re-exports, plus the legacy `energy_curve(peak)` helper.
+- **`DELETE /schedule/slots`**: theirs also deleted every unfinished task. That would wipe
+  the app user's list on "Clear schedule". The full reset is now opt-in with
+  `?with_tasks=true`, which `dashboard.py` sends.
+- **`/debug/clock`**: answers 404 unless `AURA_DEBUG=1`. Its offset is process-wide, so in
+  production one call would move time for every user.
+- **Environment**: `GEMINI_API_KEY`, `GEMINI_STT_MODELS`, `PERSONAL_ENERGY`, `RL_WEIGHT`,
+  `HOUR_PRIOR_STD` and `AURA_DEBUG` are now passed into the api container and documented in `.env.example`.
+- **Line endings**: their `schemas.py` and `.gitignore` used CRLF line endings and were
+  normalised to LF before merging.
+
+**Tests updated:**
+- `test_slot_bandit.py`: the cold-start std now scales with `HOUR_PRIOR_STD`. The
+  sampler check runs at the 0.25 prior, because at 0.6 the draws hit `bias()`'s [-1, 1]
+  clip by design.
+- `api_sweep.sh`: "missing category → 422" became "title only → admin/medium/120".
+
+**Open for the team:**
+- Two voice routes exist: `/voice/parse` (rules plus a free LLM, no side effects) and
+  `/voice/understand` + `/voice/confirm` (Gemini, server-side follow-up questions). The app
+  uses `/voice/parse`. The planned chat assistant should be built on `/voice/understand`.
+- Confirm tokens (`voice_service.ask/take`) are kept in process memory. They are lost on a
+  restart and are not shared between uvicorn workers.
+
+**Verified:**
+- All backend tests pass on `aura_test`:
+  - cp, ml, no_overlap, pipeline, replan, rl_loop, slot_bandit, tz
+  - voice fallback, matcher, parser and resolver (24 + 7 + 89 + 70)
+- `ml/energy_curve.py` self-checks pass.
+- `api_sweep.sh` → 74/0.
+- Live, with the debug clock:
+  - A task due in 2 h has only its 1 h reminder upcoming. It is due after +61 min, and snooze puts it back to pending.
+  - Once a slot ends, a completion check is due, and snoozing it stretches the slot.
+  - `reschedule {reason: not_feeling}` writes a −5 feedback row, and the later abandon scores −10 (moved).
+
+## [Phase 10] Team decisions on the 12 merge changes (2026-11-29)
+**Kept as merged:** #1 Clear schedule keeps tasks, #3 Fit uses personal energy,
+#5 Postpone/Skip free the slot, #6 `not_before`, #9 drag pins + 409,
+#10 debug-clock gate, #11 local-login gate, #12 env passthrough.
+
+**Reverted:**
+- **#2** `DEFAULT_ENERGY` is Shubham's again (`0: 0.5`, `5: 0.1`).
+- **#4** `compute_slot_scores` is Shubham's version verbatim. The only edit is
+  the call `_get_ml_scores(aura_task, h, ist_now().weekday())`: his two-argument
+  helper always used today's weekday, ours takes it explicitly. The batched,
+  per-slot-weekday ML calls are gone (`save_assignments` still scores each slot
+  with its own weekday's curve, which is #3).
+
+**#7 reworked:** `suggest_slots` is Shubham's again (one day, the start of each
+free gap, his `score_slot` formula, top 3), with only the planner's constraints
+on the gaps: fixed commitments and other tasks' slots are busy, the task's own
+slot is not, nothing starts before `round_up_to(now)`. The 3-day look-ahead,
+30-min steps, 15-min buffer and non-overlap picking are removed.
+`find_free_gaps` now keeps gaps inside its own work hours (a booking after
+`work_end` used to stretch the last gap past it).
+
+**#8 extended (night planning):**
+- `SchedulerConfig` day is now 00:00–24:00. `calendar_.py` and
+  `find_free_gaps` build day bounds by offset so an end hour of 24 works.
+- Each user's sleep is a set of fixed commitments titled `Sleep` that the app
+  asks for ("When do you usually sleep?") before planning; a night is two
+  pieces either side of midnight. CP-SAT and the suggester already treat them
+  as busy, so server-side re-plans (voice, completion "more time") respect it.
+- Until a user answers, nothing blocks the night. With #2 reverted, midnight's
+  default energy is 0.5, so an unanswered account can get a medium task at 00:00.
+- `test_tz.py` checks the IST contract on an explicit 08–23 config.
+
+**Verified:** all backend test scripts pass; `api_sweep.sh` 74/0. Live: with a
+07–22 busy block and 23:30–07:00 sleep, a 1 h task planned at 22:10 and the
+suggester offered 22:00; a class tomorrow 08–12 moved the suggestion to 12:00.
+
+---
+
+## [Phase 11] App adapts to the plan → do → check loop (frontend only, 2026-11-30)
+
+No backend logic changed. The app now uses what the backend already offers;
+the gaps it had to work around are listed at the end as requests.
+
+**What the app does now**
+- **What changed:** the app compares the sessions the user has seen with
+  `GET /schedule/upcoming?days=14` after plan runs, check-in answers, chat
+  commands and every background sync, and shows a banner ("Have food moved
+  to …") with a list of moves, new placements, extensions and lost times.
+- **A new task gets a time when it's added:** `/schedule/cpsat` with
+  `task_ids=[id]` (nothing else moves; verified).
+- **Plan button split:** the round button places only the tasks waiting for
+  a time (`task_ids`). The full re-plan ("Re-plan everything") sits in the ⋯
+  menu behind a confirmation.
+- **Needs attention** on Today, worked out in the app:
+  - open completion check: Done / Partly done / +30 min / Move
+  - on hold (paused): the same buttons, plus Drop
+  - in progress with nothing ahead and no check: Done / Partly done / Drop
+  - past its deadline: New deadline / Done / Drop
+  - an earlier session of a split task ended: On track / Behind / All done
+  - no time yet: Find a time / New deadline / Drop
+- **Partly done:** walks to `partially_done` via `/transition`, then sets
+  the time left (`PATCH estimated_duration`), then places just that task.
+  In that order, because a duration change on a SCHEDULED task sends it back
+  to DRAFT first.
+- **New deadline:** `POST /tasks/{id}/reschedule {deadline}`, then places the
+  task.
+- **+30 min on a paused task:** `paused → in_progress`, then the check's
+  `snooze`.
+- **Week view** (from `/schedule/upcoming?days=14`) and a **Tasks** screen.
+- **Task form:**
+  - priority is Low/Medium/High, saved as 2/5/8 like chat
+  - optional deadline (cleared with an explicit `"deadline": null`)
+  - notes (`description`)
+  - duration up to 12 h
+
+**Requests for Shubham** (each one is worked around in the app today)
+1. **Dry run** for `/schedule/cpsat` (`dry_run: true`): return the plan
+   without saving it, so the app can preview a re-plan before it happens.
+2. **`not_after`** on `/schedule/cpsat`, to limit a run to today ("fix the
+   rest of today").
+3. **A stretch without a full re-plan.** `stretch()` calls
+   `run_cpsat_schedule(user_id)` over every movable task, so +30 min on one
+   task can move sessions days away. Re-placing only the sessions the longer
+   box now overlaps would be enough.
+4. **A "partly done" answer on the completion check** (`actions: ["done",
+   "partly", "snooze"]` with remaining minutes). The app now chains 2–3
+   calls for this.
+5. **Say what an automatic stretch moved:** a "re-planned" notification, or
+   the moves in the check's body. Today the app finds out by diffing.
+6. **A check after each session of a split task**, not only after the last
+   one. Earlier sessions are never asked about; the app asks itself.
+7. **Priority scale:** voice parses 2/3/5 on 1–5 while chat saves 2/5/8 on
+   1–10. One scale (2/5/8) in `voice/resolver.py` would remove the app's
+   mapping.
+
+## [Phase 12] Scheduler correctness: deadlines and finished tasks (backend, 2026-11-30)
+
+**Approved by Shabd** ("apply both fixes and rebuild the backend"). These are
+backend logic changes, made because scheduling correctness comes first. For
+Shubham to review. Uncommitted, like Phase 10.
+
+**How it was found.** Shabd's "Study sesh" (2 h, due Tue 2:00 PM) was placed
+2:50–5:20 PM although Tuesday was free from 9 AM. Chat reported it as
+"Didn't fit before their deadline: some tasks".
+
+**The test.** `scripts/sched_qa.py` is new. It runs 15 situations against the
+live API as a clean Firebase account (`qa.scheduler@saarthi.test`), 10 times
+each, because the slot policy is sampled at random every run. Every run is
+checked against 10 rules:
+- no overlaps
+- nothing on commitments or in the past
+- full duration
+- **on time when it fits**
+- late tasks reported
+- finished tasks hold no sessions
+- planning by id moves nothing else
+- `not_before`
+- pinned sessions never move
+
+The 15 situations:
+- the Study sesh case
+- a three-day spread
+- an exact fit
+- overload
+- a class timetable
+- tasks beside a pinned task
+- a partial plan
+- `not_before`
+- complete / delete
+- no-deadline tasks
+- a 6 h split
+- an impossible deadline
+- a re-plan
+- an EDF crunch
+- a bedtime deadline
+
+| | Before | After |
+|---|---|---|
+| Runs with a task late although it fit | 35 / 150 (10 of 15 situations, up to 4 h 35 min late) | 0 / 150 |
+| Completed task still holding future sessions | 10 / 10 | 0 / 10 |
+| Every other rule | 0 breaks | 0 breaks |
+
+The safe backend tests (`test_no_overlap`, `test_tz`, `test_slot_bandit`,
+`test_replan`) pass, 20/20 runs × 3.
+
+**Not run:** `test_pipeline.py` and `test_cp.py`. On a shared database,
+`test_pipeline.py` deletes every user's tasks, slots and commitments, and
+`test_cp.py` re-plans the first user in the table.
+
+**Fix 1: `saarthi/packer.py`, phase 2 of `pack()`.**
+- Phase 2 adds the ML slot-quality bonus. Quality is 0–100 per chunk ×
+  `w_slot_quality` 50, which outweighs `w_overrun` (100 per 15 min late):
+  about 2 quality points buy 15 minutes of lateness.
+- Phase 2 now must keep phase 1's result:
+  - at least as many chunks placed: `sum(present) >= p1`
+  - no more total overrun: `sum(overrun) <= p1`
+- Quality still chooses among plans that meet those two bounds.
+- Phase 1's plan satisfies both bounds, so the hint stays valid.
+- Weights and the scoring formula are unchanged.
+- `test_cp.py` already sets `w_slot_quality = 0`, which suggests this was seen
+  before.
+
+**Fix 2: `services/task_service.py::resolve_task`.**
+- On COMPLETED, slots that haven't started (`scheduled_start >= now`) are
+  deactivated. Past and running slots stay as history.
+- Skip, Postpone and Abandon already freed theirs. Completion didn't, so a
+  task finished early kept blocking its future time. On Shabd's account,
+  "Have food" (completed) still holds Tue 07:00–09:00.
+- Covers `/tasks/{id}/complete`, the chat's complete intent and `/agent`.
+
+**Still open for Shubham (unchanged here):**
+- Chat's plan summary says "some tasks" when only `warnings` are set; it
+  should name the late task.
+- It also uses 24 h times.
+- "Added X to plan." means added to the list, not placed.
+- Existing stray slots (like "Have food") stay until they're cleared. The
+  planner never touches a completed task's slots, so it keeps treating them
+  as busy. The fix applies to completions from now on.
+
+### Phase 12b: end-to-end scheduler scenarios (2026-11-30)
+
+`scripts/sched_e2e.py` is new. It runs 56 scenarios step by step against the
+live API, ×3, as the QA account. They cover:
+- fixed tasks
+- pinning (move, drag, book)
+- single and many tasks
+- arrivals on a placed plan, and commitments added or removed
+- every lifecycle action
+- suggestions
+- the clock (check-in, snooze, auto stretch, hold, stretch past a class)
+- chat add → plan
+
+**52 of 56 are clean**, including all 5 clock scenarios and the chat one. The
+rules R1–R10 were checked after every planner run. The core rules held in every
+run: no overlaps, nothing on a commitment, nothing in the past, deadlines met
+when they fit (the Phase 12 fix), and pinned tasks never moved.
+
+**Open findings (backend logic: need Shabd's OK, for Shubham):**
+
+| # | What | Where | Impact | App today |
+|---|---|---|---|---|
+| 1 | A drag into the past is accepted (200) and pins the session there | `/schedule/preference/move` | a session that can never happen | blocked in the app |
+| 2 | Booking ignores commitments (books during sleep) | `/schedule/book` → `book_slot` | overlaps | app doesn't call it |
+| 3 | Booking over 2+ sessions returns 500 (`scalar_one_or_none` with several rows) | `book_slot` | crash | app doesn't call it |
+| 4 | A pinned task made longer keeps its old booking (60 of 120 min) | `PATCH /tasks/{id}` | under-booked | — |
+| 5 | A 60 min task is placed 10 min late although a clean 60 min gap exists before the deadline | packer grid + buffer | late although it fits | shown as "Planned after it's due" |
+| 6 | Priority is ignored when not everything fits: two priority-9 tasks lost to priority-2 ones in 3 of 3 runs | packer objective | wrong task gets the time | — |
+| 7 | Suggested times ignore the deadline, and need one gap that holds the whole task | `suggest_slots` | suggests after due | — |
+| 8 | Adding a commitment re-plans nothing: a planned session stays under it until the next plan, a pinned one for good | commitments routes | overlap | flagged "Clashes with …" in Needs attention |
+
+**Notes on the findings:**
+- **#5:** the grid is anchored at "now" rounded up to 5 minutes (e.g. :10, :25,
+  …), so an hour-aligned gap loses up to 10 minutes. On top of that, every
+  session needs a buffer of 8%, at least 15 minutes, free after it, so a
+  60 min task needs about 75 aligned free minutes.
+- **#6:** `priority` never reaches `pack()`.
+
+Not problems:
+- A 5 min task is booked as 15 min (the grid).
+- Pinning after the task's own deadline is allowed; that's the user's choice.
+
+### Phase 12c: the eight findings fixed (2026-11-30, approved by Shabd: "go ahead on all of them")
+
+**Planner** (`saarthi/packer.py`, `saarthi/Models.py`, `saarthi/chunker.py`,
+`services/cpsat_bridge.py`):
+- **#5 Grid on the quarter hour:** `run_cpsat_schedule` anchors at
+  `round_up_to(now, 15)`, so slots fall on :00/:15/:30/:45.
+- **#5 Slack may run into fixed time:** a session's work must fit its free
+  window, but its break and buffer may run into fixed time or past the
+  deadline. The no-overlap is now two layers:
+  - work + break + buffer never overlaps another session;
+  - the work alone never overlaps blocked time.
+
+  Overrun is measured on the work.
+- **#6 Priority:** `Task.priority` / `Chunk.priority` (default 5) are filled
+  from the task's 1–10 priority. Each chunk's reward and lateness are
+  weighted by it. A task's own reward-to-lateness ratio is unchanged, so a
+  single task plans exactly as before. Phase 2's lexicographic bound (Phase
+  12) uses the same weights.
+
+**Routes** (`main.py`, `services/scheduler_service.py`):
+- **#1 Drag:** `/schedule/preference/move` refuses a start in the past (422,
+  with 1 minute of grace).
+- **#2 Booking:** `/schedule/book` refuses the past (422) and checks
+  `find_conflicts`, which covers commitments as well as sessions (409 with
+  conflicts).
+- **#3 `book_slot`:** uses `.scalars().first()`, so several overlapping
+  sessions no longer raise a 500.
+- **#4 Pinned length:** `PATCH /tasks/{id}` on a pinned task's
+  `estimated_duration` resizes its last pinned session. It returns 409 if the
+  longer session would run into something, and 422 if it would leave the
+  session empty; in both cases nothing is saved.
+- **#7 Suggestions:** `suggest_slots` cuts gaps at the task's deadline, so no
+  suggestion ends after it.
+- **#8 Commitments:** `POST /schedule/commitments` re-plans, by id, the
+  planner-placed sessions of open tasks that the new commitment lands on
+  (next 14 days). Pinned sessions stay; the app flags them.
+
+**Tests:**
+- `scripts/api_sweep.sh` booked and moved on a fixed past date (2026-09-20).
+  It now uses today + 2 days, and its unknown-slot line's quoting is fixed.
+- `sched_qa.py` gains R11 (planner sessions start on a quarter hour).
+- `sched_e2e.py` turns the old notes into expectations and adds:
+  - c9: a task ends exactly where a class starts
+  - f9b: a longer pinned task into busy time → 409
+  - f9c: a shorter pinned task → its booking shrinks
+  - booking in the past → 422
+
+**Results on the rebuilt backend:**
+
+| Suite | Result |
+|---|---|
+| `sched_e2e` | 59/59 scenarios clean ×3 (incl. clock H and chat I) |
+| `sched_qa` | 150/150 runs clean |
+| backend tests | 20/20 ×2 |
+| `api_sweep` | 74/74 |
+
+## [Phase 13] Production deployment bundle (config only, 2026-12-01)
+
+No backend logic changed. New `deploy/` folder for the AWS box (see
+`deploy/README.md`): a production compose file (only Caddy published, a real
+Postgres password, debug off, memory limits for 2 GB, one Celery worker
+process), a Caddyfile (automatic HTTPS, the download site and legal pages,
+API docs and `/debug/*` hidden), `bootstrap.sh` (swap, Docker, firewall,
+DuckDNS, nightly `pg_dump`) and `deploy.sh` (one command from the Mac).
+Tested locally: `api_sweep.sh` 74/74 through Caddy over HTTPS, ~335 MB RAM.
+`.gitignore` gains `deploy/.env.prod`, `deploy/.env.local-test` and the APK.

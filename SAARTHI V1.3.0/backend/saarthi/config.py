@@ -6,9 +6,11 @@ class SchedulerConfig:
     grid_minutes: int = 15          # 1 slot = 15 minutes
     horizon_days: int = 7         # plan this many days ahead
 
-    # Day bounds (user's active hours)
-    day_start_hour: int = 8         # 08:00
-    day_end_hour: int = 23          # 23:00
+    # Day bounds. The whole day is plannable; each user's sleep is a daily
+    # "Sleep" fixed commitment the app asks for, so it blocks their own night
+    # instead of one 08:00-23:00 window for everyone. day_end_hour may be 24.
+    day_start_hour: int = 0         # 00:00
+    day_end_hour: int = 24          # midnight
 
     # Window filtering
     min_window_minutes: int = 15    # drop free windows smaller than this

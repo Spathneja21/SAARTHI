@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../core/services/auth_service.dart';
-import '../../shared/widgets/soft_blob.dart';
 
 /// Asks Firebase to email a password-reset link.
 ///
@@ -83,22 +82,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       body: SafeArea(
         child: Stack(
           children: [
-            Positioned(
-              top: -120,
-              left: -80,
-              child: SoftBlob(
-                size: 220,
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
-            Positioned(
-              bottom: -140,
-              right: -80,
-              child: SoftBlob(
-                size: 240,
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-              ),
-            ),
             Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(horizontal: 32),

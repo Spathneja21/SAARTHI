@@ -16,9 +16,15 @@ import os
 
 # Single source for the static curve (cpsat_bridge and scheduler_service import it).
 DEFAULT_ENERGY = {
-    0: 0.5, 1: 0.1, 2: 0.1, 3: 0.1, 4: 0.1, 5: 0.1, 6: 0.4, 7: 0.5, 8: 0.7, 9: 0.9, 10: 1.0, 11: 0.9,
+    0: 0.5, 1: 0.1, 2: 0.1, 3: 0.1, 4: 0.1, 5: 0.1,
+    6: 0.4, 7: 0.5, 8: 0.7, 9: 0.9, 10: 1.0, 11: 0.9,
     12: 0.7, 13: 0.5, 14: 0.4, 15: 0.6, 16: 0.7, 17: 0.7,
     18: 0.6, 19: 0.5, 20: 0.4, 21: 0.3, 22: 0.2, 23: 0.1,
+}
+# What each task energy level needs from an hour (cpsat_bridge, scheduler_service).
+ENERGY_REQUIREMENT = {
+    "very_low": 0.2, "low": 0.4, "medium": 0.6,
+    "high": 0.8,     "peak": 1.0,
 }
 PRIOR_DAYS = 3.0     # how many days of evidence DEFAULT_ENERGY is worth at each hour
 KERNEL_SD  = 1.5     # hours; spreads one result onto neighbouring hours

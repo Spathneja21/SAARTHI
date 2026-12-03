@@ -26,6 +26,10 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Saarthi listens when you tap the microphone, so you can add and update tasks by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Saarthi turns what you say into text so it can understand voice commands like "add gym tomorrow at 7 PM".</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

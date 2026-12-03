@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enzo — web component demo</title>
+<script src="enzo.js"></script>
+<style>
+  :root { color-scheme: light dark; --ink: #1b2333; --muted: #5b6478; --line: #d9dde6; --bg: #eef1f6; --card: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e8ebf2; --muted: #9aa3b5; --line: #2b3242; --bg: #121722; --card: #1a2030; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 48px 0 12px; }
+  p { color: var(--muted); margin: 0 0 12px; max-width: 64ch; }
+  .hero { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 32px; align-items: center; margin-top: 28px; }
+  .hero enzo-avatar { width: 100%; }
+  .controls { display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .row > span { width: 72px; color: var(--muted); font-size: 13px; }
+  button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--card); color: var(--ink); cursor: pointer; }
+  button:hover { border-color: #FF8032; }
+  button[aria-pressed="true"] { background: #FF8032; border-color: #FF8032; color: #fff; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+  .cell { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 10px 10px; text-align: center; }
+  .cell enzo-avatar { width: 100%; }
+  .cell code { font-size: 12px; color: var(--muted); }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-x: auto; font-size: 13px; }
+  @media (max-width: 640px) { .hero { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Enzo</h1>
+  <p>Saarthi's avatar as a drop-in web component. Move your mouse: he follows it. Click him for a playful reaction.</p>
+
+  <div class="hero">
+    <enzo-avatar id="enzo" follow-cursor></enzo-avatar>
+    <div class="controls">
+      <div class="row" id="moods"><span>mood</span></div>
+      <div class="row" id="emotes"><span>emote</span></div>
+      <div class="row"><span>gesture</span>
+        <button data-call="nod">nod</button>
+        <button data-call="shake">shake</button>
+        <button data-call="powerOn">power on</button>
+        <button data-call="glitch">glitch</button>
+        <button data-react="celebrate">react: celebrate</button>
+      </div>
+      <div class="row"><span>progress</span>
+        <button data-progress="0.6">60%</button>
+        <button data-progress="-1">working…</button>
+        <button data-progress="">hide</button>
+      </div>
+    </div>
+  </div>
+
+  <h2>Every mood</h2>
+  <div class="grid" id="gallery"></div>
+
+  <h2>Colours</h2>
+  <div class="grid">
+    <div class="cell"><enzo-avatar mood="cheerful" head-color="#4F7CFF" eye-color="#FFE066"></enzo-avatar><code>blue</code></div>
+    <div class="cell"><enzo-avatar mood="content" head-color="#2EC27E" eye-color="#E6FFF2"></enzo-avatar><code>green</code></div>
+    <div class="cell"><enzo-avatar mood="love" head-color="#B05CFF"></enzo-avatar><code>purple</code></div>
+  </div>
+
+  <h2>Use it</h2>
+<pre>&lt;script src="enzo.js"&gt;&lt;/script&gt;
+
+&lt;enzo-avatar mood="happy" size="240" follow-cursor&gt;&lt;/enzo-avatar&gt;
+
+&lt;script&gt;
+  const enzo = document.querySelector('enzo-avatar');
+  enzo.mood = 'celebrate';
+  enzo.react('joy', 1800);     // back to the previous mood after 1.8 s
+  enzo.nod();
+  enzo.emote('heart');
+&lt;/script&gt;</pre>
+</main>
+
+<script>
+  const enzo = document.getElementById('enzo');
+  const moodRow = document.getElementById('moods');
+  const EnzoAvatar = customElements.get('enzo-avatar');
+
+  for (const m of EnzoAvatar.moods) {
+    const b = document.createElement('button');
+    b.textContent = m;
+    b.setAttribute('aria-pressed', m === enzo.mood);
+    b.onclick = () => {
+      enzo.mood = m;
+      moodRow.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    };
+    moodRow.appendChild(b);
+
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    cell.innerHTML = `<enzo-avatar mood="${m}" no-poke></enzo-avatar><code>${m}</code>`;
+    document.getElementById('gallery').appendChild(cell);
+  }
+  for (const e of EnzoAvatar.emotes) {
+    const b = document.createElement('button');
+    b.textContent = e;
+    b.onclick = () => enzo.emote(e);
+    document.getElementById('emotes').appendChild(b);
+  }
+  document.querySelectorAll('[data-call]').forEach((b) => (b.onclick = () => enzo[b.dataset.call]()));
+  document.querySelectorAll('[data-react]').forEach((b) => (b.onclick = () => enzo.react(b.dataset.react)));
+  document.querySelectorAll('[data-progress]').forEach((b) => (b.onclick = () => {
+    enzo.progress = b.dataset.progress === '' ? null : +b.dataset.progress;
+  }));
+</script>
+</body>
+</html>
