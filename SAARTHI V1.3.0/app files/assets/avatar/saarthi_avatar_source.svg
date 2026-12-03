@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 672 485" width="672" height="485">
+  <!-- Saarthi avatar, from the team's Canva design (page 2), cropped to the character. -->
+  <!-- Units match the original slide: the head's group origin is (0,0). -->
+  <rect x="36.59" y="34.52" width="598.81" height="415.75" fill="#ff8032"/>   <!-- head -->
+  <rect x="0.90" y="34.52" width="35.69" height="415.80" fill="#fefefe"/>     <!-- frame left -->
+  <rect x="635.41" y="34.52" width="35.69" height="415.80" fill="#fefefe"/>   <!-- frame right -->
+  <rect x="36.56" y="0.42" width="598.81" height="34.12" fill="#fefefe"/>     <!-- frame top -->
+  <rect x="36.56" y="450.29" width="598.81" height="34.12" fill="#fefefe"/>   <!-- frame bottom -->
+  <rect x="82.32" y="93.60" width="497.19" height="226.08" fill="#000000"/>   <!-- screen -->
+  <rect x="153.54" y="138.48" width="62.57" height="136.13" fill="#5ce1e6"/>  <!-- left eye -->
+  <rect x="445.55" y="138.48" width="62.57" height="136.13" fill="#5ce1e6"/>  <!-- right eye -->
+</svg>

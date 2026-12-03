@@ -13,11 +13,24 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>saarthi</string>
+	<string>Saarthi</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(FLUTTER_BUILD_NAME)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.saarthi</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>saarthi</string>
+			</array>
+		</dict>
+	</array>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
@@ -45,5 +58,20 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Saarthi listens when you tap the microphone, so you can add and update tasks by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Saarthi turns what you say into text so it can understand voice commands like "add gym tomorrow at 7 PM".</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Saarthi reads your calendar so it can plan your tasks around your events. It never changes your calendar.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Saarthi reads your calendar so it can plan your tasks around your events. It never changes your calendar.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Saarthi connects to its server on your local network while it is being developed.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

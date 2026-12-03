@@ -10,8 +10,8 @@ import numpy as np
 
 from core.tz import IST
 from ml.slot_bandit import (
-    D, HOUR_TERMS, ZERO_POLICY, Observation, SlotPolicy,
-    _hour_terms, features, fit_posterior, weight_observations,
+    D, HOUR_PRIOR_STD, HOUR_TERMS, ZERO_POLICY, Observation, SlotPolicy,
+    _hour_terms, features, fit_posterior, prior_var, weight_observations,
 )
 
 NOW = datetime(2026, 9, 29, 12, 0, tzinfo=IST)
@@ -136,7 +136,9 @@ def _bias_std(posterior, hour=9, energy=0.6):
 def test_uncertainty_shrinks_as_evidence_accumulates():
     cold = _bias_std(fit_posterior([], NOW))
     warm = _bias_std(fit_posterior(_chronotype(n_days=60), NOW))
-    assert abs(cold - 0.354) < 0.001         # documented cold-start std ~0.35
+    # Cold-start std scales with the hour prior: ~0.354 at the old 0.25,
+    # ~0.85 at the current 0.6 default (docs/PERSONAL_ENERGY_PLAN.md §2.5).
+    assert abs(cold - 0.354 * HOUR_PRIOR_STD / 0.25) < 0.002
     # Discounting caps the effective sample size (~50 days), so uncertainty
     # levels off rather than going to zero; exploration never fully stops.
     assert warm < 0.6 * cold
@@ -145,8 +147,10 @@ def test_uncertainty_shrinks_as_evidence_accumulates():
 def test_sampler_matches_the_posterior():
     # Checks the Cholesky draw: sampled spread must match the exact covariance.
     rng = np.random.default_rng(2)
+    # Run at the old 0.25 hour prior: at the 0.6 default many cold draws hit
+    # bias()'s [-1, 1] clip, which shrinks the sampled spread by design.
     for rows in ([], _chronotype()):
-        posterior = fit_posterior(rows, NOW)
+        posterior = fit_posterior(rows, NOW, prior=prior_var(0.25))
         draws = [SlotPolicy(posterior.sample(rng)).bias(0.6)[9] for _ in range(4000)]
         assert abs(np.std(draws) / _bias_std(posterior) - 1) < 0.05
         assert abs(np.mean(draws) - SlotPolicy(posterior.mean).bias(0.6)[9]) < 0.02

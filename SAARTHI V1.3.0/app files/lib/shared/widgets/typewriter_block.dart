@@ -14,6 +14,7 @@ class TypewriterBlock extends StatefulWidget {
     this.cursorBlinkDuration = const Duration(milliseconds: 550),
     this.cursorAfterComplete = false,
     this.onCompleted,
+    this.lineBreakPause = 0,
   });
 
   final List<String> lines;
@@ -27,6 +28,11 @@ class TypewriterBlock extends StatefulWidget {
   final Duration cursorBlinkDuration;
   final bool cursorAfterComplete;
   final VoidCallback? onCompleted;
+
+  /// Extra steps (in characters' worth of time) spent at each line break, so
+  /// a new line starts after a beat, the way someone pauses between
+  /// sentences.
+  final int lineBreakPause;
 
   @override
   State<TypewriterBlock> createState() => _TypewriterBlockState();
@@ -51,7 +57,8 @@ class _TypewriterBlockState extends State<TypewriterBlock>
   @override
   void didUpdateWidget(covariant TypewriterBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.lines != widget.lines || oldWidget.duration != widget.duration) {
+    if (oldWidget.lines != widget.lines ||
+        oldWidget.duration != widget.duration) {
       _controller.dispose();
       _initAnimation();
       _start();
@@ -61,10 +68,12 @@ class _TypewriterBlockState extends State<TypewriterBlock>
   void _initAnimation() {
     _controller = AnimationController(vsync: this, duration: widget.duration);
     final chars = widget.lines.fold<int>(0, (sum, line) => sum + line.length);
-    _totalSteps = chars + (widget.lines.length > 1 ? widget.lines.length - 1 : 0);
-    _animation = StepTween(begin: 0, end: _totalSteps).animate(
-      CurvedAnimation(parent: _controller, curve: widget.curve),
-    );
+    final breaks = widget.lines.length > 1 ? widget.lines.length - 1 : 0;
+    _totalSteps = chars + breaks * (1 + widget.lineBreakPause);
+    _animation = StepTween(
+      begin: 0,
+      end: _totalSteps,
+    ).animate(CurvedAnimation(parent: _controller, curve: widget.curve));
     _completed = false;
     _controller.addStatusListener(_handleStatus);
   }
@@ -119,7 +128,8 @@ class _TypewriterBlockState extends State<TypewriterBlock>
         if (i < widget.lines.length - 1) {
           if (remaining > 0) {
             spans.add(const TextSpan(text: '\n'));
-            remaining -= 1;
+            // The pause is spent on the new, still empty line.
+            remaining -= 1 + widget.lineBreakPause;
           } else {
             break;
           }
@@ -134,15 +144,17 @@ class _TypewriterBlockState extends State<TypewriterBlock>
 
   @override
   Widget build(BuildContext context) {
-    final showCursor = widget.cursor && (!_completed || widget.cursorAfterComplete);
+    final showCursor =
+        widget.cursor && (!_completed || widget.cursorAfterComplete);
     final defaultStyle = DefaultTextStyle.of(context).style;
-    final cursorStyle = (widget.lineStyles == null || widget.lineStyles!.isEmpty)
+    final cursorStyle =
+        (widget.lineStyles == null || widget.lineStyles!.isEmpty)
         ? defaultStyle
         : widget.lineStyles!.lastWhere(
-            (style) => style?.color != null,
-            orElse: () => defaultStyle,
-          ) ??
-          defaultStyle;
+                (style) => style?.color != null,
+                orElse: () => defaultStyle,
+              ) ??
+              defaultStyle;
     return AnimatedBuilder(
       animation: Listenable.merge([_animation, _cursorController]),
       builder: (context, child) {
@@ -159,8 +171,9 @@ class _TypewriterBlockState extends State<TypewriterBlock>
                 TextSpan(
                   text: widget.cursorChar,
                   style: cursorStyle.copyWith(
-                    color: (cursorStyle.color ?? Colors.black)
-                        .withValues(alpha: cursorOpacity),
+                    color: (cursorStyle.color ?? Colors.black).withValues(
+                      alpha: cursorOpacity,
+                    ),
                   ),
                 ),
             ],

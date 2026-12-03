@@ -72,18 +72,27 @@ Future<void> _pumpDashboard(
 }
 
 void main() {
-  testWidgets('surfaces the soonest future session as "up next"',
-      (tester) async {
+  testWidgets('surfaces the soonest future session as "up next"', (
+    tester,
+  ) async {
     await _pumpDashboard(
       tester,
       slots: [
-        _slot(taskId: 'b', title: 'Later thing', startsIn: const Duration(hours: 3)),
-        _slot(taskId: 'a', title: 'Sooner thing', startsIn: const Duration(hours: 1)),
+        _slot(
+          taskId: 'b',
+          title: 'Later thing',
+          startsIn: const Duration(hours: 3),
+        ),
+        _slot(
+          taskId: 'a',
+          title: 'Sooner thing',
+          startsIn: const Duration(hours: 1),
+        ),
       ],
       tasks: [_task('a'), _task('b')],
     );
 
-    expect(find.text('UP NEXT'), findsOneWidget);
+    expect(find.text('Up next'), findsOneWidget);
     expect(find.text('Sooner thing'), findsOneWidget);
     expect(find.text('Later thing'), findsNothing);
   });
@@ -97,12 +106,16 @@ void main() {
           title: 'Running thing',
           startsIn: const Duration(minutes: -10),
         ),
-        _slot(taskId: 'b', title: 'Later thing', startsIn: const Duration(hours: 2)),
+        _slot(
+          taskId: 'b',
+          title: 'Later thing',
+          startsIn: const Duration(hours: 2),
+        ),
       ],
       tasks: [_task('a'), _task('b')],
     );
 
-    expect(find.text('HAPPENING NOW'), findsOneWidget);
+    expect(find.text('Happening now'), findsOneWidget);
     expect(find.text('Running thing'), findsOneWidget);
   });
 
@@ -110,7 +123,11 @@ void main() {
     await _pumpDashboard(
       tester,
       slots: [
-        _slot(taskId: 'a', title: 'Done thing', startsIn: const Duration(hours: 1)),
+        _slot(
+          taskId: 'a',
+          title: 'Done thing',
+          startsIn: const Duration(hours: 1),
+        ),
       ],
       tasks: [_task('a', status: TaskStatus.completed)],
     );
@@ -119,8 +136,9 @@ void main() {
     expect(find.text("Today's work is done"), findsOneWidget);
   });
 
-  testWidgets('an unplanned day prompts planning rather than going blank',
-      (tester) async {
+  testWidgets('an unplanned day prompts planning rather than going blank', (
+    tester,
+  ) async {
     await _pumpDashboard(
       tester,
       slots: const [],
@@ -136,13 +154,17 @@ void main() {
     await _pumpDashboard(
       tester,
       slots: [
-        _slot(taskId: 'a', title: 'Upcoming', startsIn: const Duration(hours: 1)),
+        _slot(
+          taskId: 'a',
+          title: 'Upcoming',
+          startsIn: const Duration(hours: 1),
+        ),
       ],
       tasks: [_task('a')],
       unplannedCount: 3,
     );
 
-    expect(find.text('UP NEXT'), findsOneWidget);
+    expect(find.text('Up next'), findsOneWidget);
     expect(find.text('3 tasks are waiting for a time slot.'), findsOneWidget);
   });
 }

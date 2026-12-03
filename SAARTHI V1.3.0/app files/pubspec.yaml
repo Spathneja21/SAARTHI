@@ -47,6 +47,18 @@ dependencies:
   # both read the same SharedPreferences key — which stops working once the data
   # lives on a server.
   provider: ^6.1.2
+  # Voice input. Speech is recognised on the device (Apple's Speech framework on
+  # iOS/macOS) so only text reaches the backend; replies are spoken the same way.
+  speech_to_text: ^7.5.0
+  flutter_tts: ^4.2.5
+  flutter_local_notifications: ^22.3.3
+  timezone: ^0.11.2
+  firebase_analytics: ^12.6.1
+  firebase_crashlytics: ^5.4.1
+  url_launcher: ^6.3.3
+  package_info_plus: ^10.2.2
+  app_links: 6.4.1
+  device_calendar_plus: 0.12.0
 
 dev_dependencies:
   flutter_test:
@@ -58,6 +70,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -69,6 +82,38 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Two bundled faces (see lib/shared/theme/typography.dart): Bricolage
+  # Grotesque for display moments (greeting, page titles, session titles, the
+  # clock, lead figures) and Geist for every other role, so iPhone and Android
+  # look the same. Bundled rather than fetched at runtime, so they are there
+  # offline and on the first launch. Both SIL Open Font License, registered
+  # in main.dart.
+  assets:
+    - assets/fonts/BricolageGrotesque-OFL.txt
+    - assets/fonts/Geist-OFL.txt
+  fonts:
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist-Regular.ttf
+        - asset: assets/fonts/Geist-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Geist-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Geist-Bold.ttf
+          weight: 700
+    - family: Bricolage Grotesque
+      fonts:
+        - asset: assets/fonts/BricolageGrotesque-Regular.ttf
+        - asset: assets/fonts/BricolageGrotesque-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/BricolageGrotesque-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/BricolageGrotesque-Bold.ttf
+          weight: 700
+        # Only for the SAARTHI wordmark (AppType.wordmark).
+        - asset: assets/fonts/BricolageGrotesque-ExtraBold.ttf
+          weight: 800
 
   # To add assets to your application, add an assets section, like this:
   # assets:
@@ -100,3 +145,14 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# App icon: Enzo, turned toward the top right, on a deep-blue gradient.
+# Source images come from tool/render_icon_test.dart.
+flutter_launcher_icons:
+  android: "ic_launcher"
+  ios: true
+  remove_alpha_ios: true
+  image_path: "assets/icon/icon_full.png"
+  adaptive_icon_background: "assets/icon/icon_bg.png"
+  adaptive_icon_foreground: "assets/icon/icon_fg.png"
+  min_sdk_android: 21

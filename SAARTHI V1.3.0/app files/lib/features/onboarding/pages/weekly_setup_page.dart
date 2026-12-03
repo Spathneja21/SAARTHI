@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/data/stores/commitment_store.dart';
-import '../../../core/utils/time_utils.dart';
 import '../../../shared/widgets/page_shell.dart';
+import '../../../shared/theme/shapes.dart';
+import '../../../shared/widgets/jelly_slider.dart';
 
 /// Collects the user's fixed weekly commitments.
 ///
@@ -12,12 +13,27 @@ import '../../../shared/widgets/page_shell.dart';
 /// where tasks fit. Kept locally, the scheduler could never see them — and
 /// before this, every user was scheduled around one hardcoded timetable.
 class WeeklySetupPage extends StatefulWidget {
-  const WeeklySetupPage({super.key, this.onFinish});
+  const WeeklySetupPage({
+    super.key,
+    this.onFinish,
+    this.onSlotAdded,
+    this.onSlotFailed,
+    this.titleEndInset = 0,
+  });
 
   /// When provided, a "Finish setup" button is shown at the bottom of the
   /// page (onboarding context). Left null when this page is reused as a
   /// standalone schedule editor (e.g. from the home screen).
   final VoidCallback? onFinish;
+
+  /// Called after a slot was saved, or failed to save. Onboarding uses these
+  /// to have Enzo react; the standalone editor leaves them null.
+  final VoidCallback? onSlotAdded;
+  final VoidCallback? onSlotFailed;
+
+  /// Room kept clear at the end of the title's line, for something drawn over
+  /// the page's top-right corner (Enzo, in onboarding).
+  final double titleEndInset;
 
   @override
   State<WeeklySetupPage> createState() => _WeeklySetupPageState();
@@ -28,8 +44,18 @@ class _WeeklySetupPageState extends State<WeeklySetupPage> {
 
   @override
   Widget build(BuildContext context) {
+    const title = 'Set your fixed weekly schedule';
     return PageShell(
-      title: 'Set your fixed weekly schedule',
+      title: title,
+      titleWidget: widget.titleEndInset > 0
+          ? Padding(
+              padding: EdgeInsets.only(right: widget.titleEndInset),
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.displaySmall,
+              ),
+            )
+          : null,
       child: Consumer<CommitmentStore>(
         builder: (context, store, child) {
           final entries = store.weeklyForDartWeekday(_selectedWeekday);
@@ -101,7 +127,7 @@ class _WeeklySetupPageState extends State<WeeklySetupPage> {
     final titleController = TextEditingController();
     final now = TimeOfDay.now();
     var startTime = TimeOfDay(hour: now.hour, minute: 0);
-    var endTime = TimeOfDay(hour: (now.hour + 1) % 24, minute: 0);
+    var duration = 60;
 
     await showDialog<void>(
       context: context,
@@ -110,12 +136,26 @@ class _WeeklySetupPageState extends State<WeeklySetupPage> {
           title: Text('Add fixed slot • ${_weekdayLabel(_selectedWeekday)}'),
           content: StatefulBuilder(
             builder: (context, setDialogState) {
+              final startMinute = startTime.hour * 60 + startTime.minute;
+              final maxDuration = _maxDurationFrom(startMinute);
+              final fits = maxDuration >= _minDuration;
+              if (fits) duration = duration.clamp(_minDuration, maxDuration);
+              final theme = Theme.of(context);
+
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   TextField(
                     controller: titleController,
+                    // Slot names are short labels ("Class", "Gym"), so the
+                    // keyboard's suggestion bar only got in the way, and
+                    // popping in and out it made the dialog jump. On iOS the
+                    // bar is tied to autocorrect, so both are off.
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.done,
                     decoration: const InputDecoration(hintText: 'Task name'),
                   ),
                   const SizedBox(height: 12),
@@ -131,33 +171,50 @@ class _WeeklySetupPageState extends State<WeeklySetupPage> {
                       if (picked == null) {
                         return;
                       }
-                      setDialogState(() {
-                        startTime = picked;
-                        if (compareTimes(startTime, endTime) >= 0) {
-                          endTime = TimeOfDay(
-                            hour: (startTime.hour + 1) % 24,
-                            minute: startTime.minute,
-                          );
-                        }
-                      });
+                      // The duration is kept, then clamped on rebuild if the
+                      // new start leaves less room before midnight.
+                      setDialogState(() => startTime = picked);
                     },
                   ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('End time'),
-                    trailing: Text(endTime.format(context)),
-                    onTap: () async {
-                      final picked = await showTimePicker(
-                        context: context,
-                        initialTime: endTime,
-                      );
-                      if (picked == null) {
-                        return;
-                      }
-                      setDialogState(() {
-                        endTime = picked;
-                      });
-                    },
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Duration', style: theme.textTheme.bodyLarge),
+                      Text(
+                        fits ? _durationLabel(duration) : '—',
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  // Replaces an end-time picker: a length is what people
+                  // think in for a class or a shift, and the end follows.
+                  JellySlider(
+                    value: (fits ? duration : _minDuration).toDouble(),
+                    min: _minDuration.toDouble(),
+                    max: (fits ? maxDuration : _minDuration + _step).toDouble(),
+                    divisions: fits
+                        ? (maxDuration - _minDuration) ~/ _step
+                        : null,
+                    color: theme.colorScheme.primary,
+                    semanticLabel: 'Duration',
+                    valueLabel: (v) => _durationLabel(v.round()),
+                    onChanged: fits
+                        ? (v) => setDialogState(() => duration = v.round())
+                        : null,
+                  ),
+                  Text(
+                    fits
+                        ? 'Ends at ${_endLabel(context, startMinute + duration)}'
+                        : 'Starts too late for a $_minDuration-minute slot. '
+                              'Pick an earlier start.',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: fits
+                          ? theme.colorScheme.onSurface.withValues(alpha: 0.6)
+                          : theme.colorScheme.error,
+                    ),
                   ),
                 ],
               );
@@ -177,15 +234,18 @@ class _WeeklySetupPageState extends State<WeeklySetupPage> {
                   );
                   return;
                 }
-                if (compareTimes(startTime, endTime) >= 0) {
+                final startMinute = startTime.hour * 60 + startTime.minute;
+                if (_maxDurationFrom(startMinute) < _minDuration) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('End time must be after start time.')),
+                    const SnackBar(
+                      content: Text('Pick an earlier start time.'),
+                    ),
                   );
                   return;
                 }
 
                 Navigator.of(dialogContext).pop();
-                _add(title, startTime, endTime);
+                _add(title, startTime, duration);
               },
               child: const Text('Add'),
             ),
@@ -195,16 +255,45 @@ class _WeeklySetupPageState extends State<WeeklySetupPage> {
     );
   }
 
-  Future<void> _add(String title, TimeOfDay start, TimeOfDay end) async {
+  static const int _minDuration = 15;
+  static const int _step = 15;
+
+  /// Longest slot, in whole steps, that still ends by midnight: capped at 12
+  /// hours, since the backend stores a weekly slot within a single day.
+  static int _maxDurationFrom(int startMinute) {
+    final untilMidnight = 1440 - startMinute;
+    final capped = untilMidnight < 720 ? untilMidnight : 720;
+    return capped - (capped - _minDuration) % _step;
+  }
+
+  static String _durationLabel(int minutes) {
+    if (minutes < 60) return '${minutes}m';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    return m == 0 ? '${h}h' : '${h}h ${m}m';
+  }
+
+  static String _endLabel(BuildContext context, int endMinute) {
+    if (endMinute >= 1440) return 'midnight';
+    return TimeOfDay(
+      hour: endMinute ~/ 60,
+      minute: endMinute % 60,
+    ).format(context);
+  }
+
+  Future<void> _add(String title, TimeOfDay start, int durationMinutes) async {
     final store = context.read<CommitmentStore>();
     final ok = await store.addWeekly(
       title: title,
       dartWeekday: _selectedWeekday,
       start: start,
-      end: end,
+      durationMinutes: durationMinutes,
     );
     if (!mounted) return;
-    if (!ok) {
+    if (ok) {
+      widget.onSlotAdded?.call();
+    } else {
+      widget.onSlotFailed?.call();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(store.error ?? 'Could not save that slot.')),
       );
@@ -241,7 +330,13 @@ class _WeekdaySelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    // Two letters, not three. Seven cells across a 24pt-padded page leaves
+    // about 37pt of label room, and 'Wed' at a readable weight needs nearly
+    // all of it — so three-letter labels had to be shrunk to fit and came out
+    // small. Two letters need roughly 22pt, which leaves room to set the type
+    // larger than it was originally. Single letters would be shorter still,
+    // but two Ts and two Ss are ambiguous without a column header.
+    const days = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
     final theme = Theme.of(context);
 
     // Seven equal columns, not a Wrap of chips.
@@ -258,23 +353,21 @@ class _WeekdaySelector extends StatelessWidget {
         final selected = weekday == selectedWeekday;
         return Expanded(
           child: Padding(
-            padding: EdgeInsets.only(
-              right: index == days.length - 1 ? 0 : 6,
-            ),
+            padding: EdgeInsets.only(right: index == days.length - 1 ? 0 : 6),
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(12),
+                customBorder: AppShapes.squircle(12),
                 onTap: () => onChanged(weekday),
                 child: Container(
                   height: 44,
                   alignment: Alignment.center,
-                  decoration: BoxDecoration(
+                  decoration: AppShapes.decoration(
+                    radius: 12,
                     color: selected
                         ? theme.colorScheme.primary
                         : theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
+                    side: BorderSide(
                       color: selected
                           ? theme.colorScheme.primary
                           : theme.colorScheme.onSurface.withValues(alpha: 0.12),
@@ -290,8 +383,10 @@ class _WeekdaySelector extends StatelessWidget {
                       child: Text(
                         days[index],
                         maxLines: 1,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          // Matches the option chips in the task editor:
+                          // selection is shown by fill, not by weight.
+                          fontWeight: FontWeight.w500,
                           color: selected
                               ? theme.colorScheme.onPrimary
                               : theme.colorScheme.onSurface,

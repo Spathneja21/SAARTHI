@@ -51,12 +51,14 @@ def retrain_models(self):
         finally:
             await engine.dispose()
 
-        if df.empty or len(df) < 10:
-            logger.info("Not enough data to retrain — skipping.")
-            return {"status": "skipped", "reason": "not enough data"}
-
-        xgb_metrics  = train(df)
-        lgbm_metrics = train_procrastination(df)
+        # Too little data is the normal state for a young install, not a failure
+        # worth retrying — the training functions say how much more is needed.
+        try:
+            xgb_metrics  = train(df)
+            lgbm_metrics = train_procrastination(df)
+        except ValueError as e:
+            logger.info("Skipping retrain: %s", e)
+            return {"status": "skipped", "reason": str(e)}
 
         logger.info("XGBoost: %s", xgb_metrics)
         logger.info("LightGBM: %s", lgbm_metrics)

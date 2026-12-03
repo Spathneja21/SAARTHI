@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark mode: Saarthi's night background and mist text. -->
+<resources>
+    <color name="enzo_widget_bg">#232836</color>
+    <color name="enzo_widget_ink">#EAEDF3</color>
+    <color name="enzo_widget_navy">#33548A</color>
+</resources>

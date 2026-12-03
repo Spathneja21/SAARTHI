@@ -330,6 +330,23 @@ async def resolve_task(task_id, user_id, to_status: TaskStatus,
         await db.commit()
         await db.refresh(task)
 
+    if to_status == TaskStatus.COMPLETED:
+        # Done early: the sessions that haven't started give their time back.
+        # They used to stay active and block the planner (Skip, Postpone and
+        # Abandon already free theirs). Past and running ones stay as history.
+        freed = await db.execute(
+            update(ScheduledSlot)
+            .where(
+                ScheduledSlot.task_id         == task_id,
+                ScheduledSlot.is_active       == True,   # noqa: E712
+                ScheduledSlot.scheduled_start >= ist_now(),
+            )
+            .values(is_active=False)
+        )
+        if freed.rowcount:
+            await db.commit()
+            await db.refresh(task)
+
     return task
 
 # ── Rewards, reschedule, abandon (intents.md) ──────────────────────────────────

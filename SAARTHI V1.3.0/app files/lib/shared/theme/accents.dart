@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'palette.dart';
+
 /// The "happening right now" accent.
 ///
 /// Shared rather than written twice, because two things are deliberately the
@@ -8,6 +10,10 @@ import 'package:flutter/material.dart';
 /// files is how they would quietly drift apart the next time either is
 /// adjusted.
 ///
-/// It is intentionally the one warm colour in an otherwise blue and white app,
-/// so it reads as "now" against everything else on the screen.
-const Color kNowAccent = Color(0xFFFF8FA3);
+/// It is intentionally the one warm colour in an otherwise navy and blue app,
+/// so it reads as "now" against everything else on the screen. It is Enzo's
+/// orange, so the avatar and "now" are the same colour.
+const Color kNowAccent = Palette.enzo;
+
+/// Text and glyphs on [kNowAccent]: white on it is too faint (2.5:1).
+const Color kOnNowAccent = Palette.night;

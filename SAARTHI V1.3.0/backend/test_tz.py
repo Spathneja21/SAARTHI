@@ -8,13 +8,18 @@ from datetime import timedelta
 
 from core.tz import IST, now as ist_now
 from saarthi.calendar_ import compute_free_windows
-from saarthi.config import DEFAULT_CONFIG
+from saarthi.config import SchedulerConfig
+
+# The default day is now 00:00-24:00 (sleep is a per-user commitment), which
+# makes any window "inside the day". The IST contract is checked on a real
+# working day instead.
+CFG = SchedulerConfig(day_start_hour=8, day_end_hour=23)
 
 
 def test_free_windows_stay_inside_local_day():
     start = ist_now()
     windows = compute_free_windows(
-        [], start, start + timedelta(days=DEFAULT_CONFIG.horizon_days), DEFAULT_CONFIG
+        [], start, start + timedelta(days=CFG.horizon_days), CFG
     )
     assert windows, "expected at least one free window"
 
@@ -23,8 +28,8 @@ def test_free_windows_stay_inside_local_day():
         e = w.end.astimezone(IST)
         # Compare against absolute local-day bounds, not bare .hour — a window
         # running to 04:30 the *next* day still has hour <= 23.
-        day_start = s.replace(hour=DEFAULT_CONFIG.day_start_hour, minute=0, second=0, microsecond=0)
-        day_end = s.replace(hour=DEFAULT_CONFIG.day_end_hour, minute=0, second=0, microsecond=0)
+        day_start = s.replace(hour=CFG.day_start_hour, minute=0, second=0, microsecond=0)
+        day_end = s.replace(hour=CFG.day_end_hour, minute=0, second=0, microsecond=0)
         assert s >= day_start, f"window starts {s} — before local day start"
         assert e <= day_end, f"window ends {e} — past local day end {day_end}"
 
@@ -40,7 +45,7 @@ def test_packed_chunks_stay_inside_local_day():
     from saarthi.packer import pack
 
     start = ist_now()
-    horizon_end = start + timedelta(days=DEFAULT_CONFIG.horizon_days)
+    horizon_end = start + timedelta(days=CFG.horizon_days)
     chunks = [
         Chunk(
             id=f"c{i}", parent_id=f"t{i}", parent_name=f"task {i}", index=0,
@@ -49,15 +54,15 @@ def test_packed_chunks_stay_inside_local_day():
         )
         for i in range(6)
     ]
-    windows = compute_free_windows([], start, horizon_end, DEFAULT_CONFIG)
-    plan = pack(chunks, windows, start, horizon_end, config=DEFAULT_CONFIG)
+    windows = compute_free_windows([], start, horizon_end, CFG)
+    plan = pack(chunks, windows, start, horizon_end, config=CFG)
 
     assert plan.assignments, "expected chunks to be scheduled"
     for a in plan.assignments:
         s = a.start.astimezone(IST)
         e = a.end.astimezone(IST)
-        day_start = s.replace(hour=DEFAULT_CONFIG.day_start_hour, minute=0, second=0, microsecond=0)
-        day_end = s.replace(hour=DEFAULT_CONFIG.day_end_hour, minute=0, second=0, microsecond=0)
+        day_start = s.replace(hour=CFG.day_start_hour, minute=0, second=0, microsecond=0)
+        day_end = s.replace(hour=CFG.day_end_hour, minute=0, second=0, microsecond=0)
         assert s >= day_start, f"chunk starts {s} — before local day start {day_start}"
         assert e <= day_end, f"chunk ends {e} — past local day end {day_end}"
 

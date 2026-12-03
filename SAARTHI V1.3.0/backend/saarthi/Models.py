@@ -50,10 +50,11 @@ class Task:
     focus_limit: timedelta       # max continuous focus before a break
     flexible: bool               # can be split into chunks?
     arrival_time: datetime = field(default_factory=datetime.now)
+    priority: int = 5            # 1-10; weighs this task's time when not all fits
 
     @staticmethod
     def create(name: str, duration_minutes: int, deadline: datetime,
-               focus_limit_minutes: int, flexible: bool) -> "Task":
+               focus_limit_minutes: int, flexible: bool, priority: int = 5) -> "Task":
         return Task(
             id=new_id(),
             name=name,
@@ -61,6 +62,7 @@ class Task:
             deadline=deadline,
             focus_limit=timedelta(minutes=focus_limit_minutes),
             flexible=flexible,
+            priority=priority,
         )
 
 
@@ -76,6 +78,7 @@ class Chunk:
     is_final: bool               # True = completing this chunk finishes the task
     break_after: timedelta       # mandatory rest after this chunk
     status: ChunkStatus = ChunkStatus.PENDING
+    priority: int = 5            # the parent task's, 1-10
 
     @property
     def occupied(self) -> timedelta:

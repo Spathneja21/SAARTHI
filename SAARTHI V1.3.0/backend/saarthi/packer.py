@@ -36,6 +36,11 @@ def from_slot(slot: int, horizon_start: datetime, grid_minutes: int) -> datetime
     return horizon_start + timedelta(minutes=slot * grid_minutes)
 
 
+def _weight(v) -> int:
+    """A chunk's priority (1-10), its weight in the objective."""
+    return min(10, max(1, getattr(v["chunk"], "priority", 5) or 5))
+
+
 def _build_model(
     chunks: list[Chunk],
     free_windows: list[FreeWindow],
@@ -123,7 +128,11 @@ def _build_model(
         for w in free_windows:
             w_start = to_slot_ceil(w.start, now, GRID)   # never start before the window opens
             w_end   = to_slot(w.end,   now, GRID)
-            for s in range(w_start, max(w_start, w_end - v["occupied"] + 1)):
+            # The work has to fit in the window. The break and buffer after it
+            # may run into fixed time (a class, a pinned task) or past the
+            # deadline: they are slack, not work, and requiring them free made
+            # a 60 min task unable to use a free hour before its deadline.
+            for s in range(w_start, max(w_start, w_end - v["dur_slots"] + 1)):
                 if 0 <= s <= HORIZ - v["occupied"]:
                     allowed_starts.append(s)
 
@@ -148,11 +157,15 @@ def _build_model(
 
     # ── 3. No-overlap (chunks + blocked regions) ─────────────────────────────
 
+    # Two layers. Sessions with their break and buffer never overlap each
+    # other; the work alone never overlaps blocked time.
     all_intervals = []
+    model.add_no_overlap([v["interval"] for v in cv.values() if v["interval"] is not None])
 
     for cid, v in cv.items():
         if v["interval"] is not None:
-            all_intervals.append(v["interval"])
+            all_intervals.append(model.new_optional_interval_var(
+                v["start"], v["dur_slots"], v["start"] + v["dur_slots"], v["present"], f"work_{cid}"))
 
     # Add blocked regions as always-present fixed intervals
     blocked = invert_windows(free_windows, now, horizon_end)
@@ -172,8 +185,9 @@ def _build_model(
     for cid, v in cv.items():
         if v["interval"] is None:
             continue
-        # overrun = max(0, end - deadline)  only when present
-        model.add(v["overrun"] >= v["end"] - v["deadline_slot"]).only_enforce_if(v["present"])
+        # overrun = max(0, end of work - deadline), only when present. The
+        # break and buffer after the work may run past the deadline.
+        model.add(v["overrun"] >= v["start"] + v["dur_slots"] - v["deadline_slot"]).only_enforce_if(v["present"])
         model.add(v["overrun"] == 0).only_enforce_if(v["present"].Not())
 
     # ── 5. Precedence: chunk[i+1] starts after chunk[i] ends ────────────────
@@ -235,8 +249,11 @@ def _build_model(
 
     # ── 9. Objective pieces ───────────────────────────────────────────────────
 
-    schedule_reward  = sum(v["present"] for v in cv.values())
-    overrun_penalty  = sum(v["overrun"]  for v in cv.values())
+    # Weighted by the task's priority (1-10), so when not everything fits the
+    # important tasks keep their time. Each task keeps the same ratio of
+    # reward to lateness, so a task alone is planned exactly as before.
+    schedule_reward  = sum(_weight(v) * v["present"] for v in cv.values())
+    overrun_penalty  = sum(_weight(v) * v["overrun"] for v in cv.values())
     displace_penalty = sum(disruption_vars) if disruption_vars else 0
 
     core_objective = (
@@ -353,6 +370,19 @@ def pack(
         )
         full_objective = core_obj + config.w_slot_quality * sum(quality_bonus_vars)
         model.maximize(full_objective)
+
+        # Lexicographic: hour preferences only choose among plans that are as
+        # complete and as on-time as phase 1's. Without this, quality (up to
+        # 100 points x w_slot_quality 50 per chunk) outweighs w_overrun (100 per
+        # 15 minutes late), and the solver traded deadlines for nicer hours:
+        # 35 of 150 QA runs finished a task after a deadline it could have met
+        # (scripts/sched_qa.py, 30 Nov 2026). Phase 1's plan meets both bounds,
+        # so the hint below stays a valid solution.
+        if phase1_snapshot is not None:
+            p1_present = sum(_weight(v) * p1_solver.value(v["present"]) for v in p1_cv.values())
+            p1_overrun = sum(_weight(v) * p1_solver.value(v["overrun"]) for v in p1_cv.values())
+            model.add(sum(_weight(v) * v["present"] for v in cv.values()) >= p1_present)
+            model.add(sum(_weight(v) * v["overrun"] for v in cv.values()) <= p1_overrun)
 
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = config.solver_time_limit_s

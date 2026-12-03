@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme/shapes.dart';
 
 class PageDots extends StatelessWidget {
   const PageDots({super.key, required this.current, required this.count});
@@ -19,9 +20,11 @@ class PageDots extends StatelessWidget {
           margin: const EdgeInsets.symmetric(horizontal: 4),
           height: 6,
           width: active ? 20 : 6,
-          decoration: BoxDecoration(
-            color: active ? scheme.primary : scheme.onSurface.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(6),
+          decoration: AppShapes.decoration(
+            radius: 6,
+            color: active
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.15),
           ),
         );
       }),

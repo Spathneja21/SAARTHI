@@ -138,7 +138,8 @@ async def build_behavior_profile(
     profile.avg_reschedule_count         = avg_resc
     profile.avg_skip_count               = avg_skip
     profile.peak_focus_hour_start        = peak_hour
-    profile.peak_focus_hour_end          = (peak_hour + 2) if peak_hour else None
+    # `is not None`, not truthiness: midnight (hour 0) is a real peak hour.
+    profile.peak_focus_hour_end          = (peak_hour + 2) if peak_hour is not None else None
     profile.most_procrastinated_category = most_proc_category
     profile.last_updated                 = now
 

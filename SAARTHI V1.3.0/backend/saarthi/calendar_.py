@@ -22,8 +22,9 @@ def compute_free_windows(
 
     cursor = horizon_start.replace(hour=0, minute=0, second=0, microsecond=0)
     while cursor < horizon_end:
-        day_start = cursor.replace(hour=config.day_start_hour, minute=0)
-        day_end   = cursor.replace(hour=config.day_end_hour,   minute=0)
+        # By offset, not replace(hour=...), so day_end_hour can be 24.
+        day_start = cursor + timedelta(hours=config.day_start_hour)
+        day_end   = cursor + timedelta(hours=config.day_end_hour)
         next_day  = cursor + timedelta(days=1)
 
         # Block: midnight → day_start_hour (before day begins)
@@ -31,7 +32,8 @@ def compute_free_windows(
             blocked.append(FixedEvent("night_start", "out-of-hours", cursor, day_start))
 
         # Block: day_end_hour → next midnight (after day ends)
-        blocked.append(FixedEvent("night_end", "out-of-hours", day_end, next_day))
+        if day_end < next_day:
+            blocked.append(FixedEvent("night_end", "out-of-hours", day_end, next_day))
 
         cursor = next_day
 

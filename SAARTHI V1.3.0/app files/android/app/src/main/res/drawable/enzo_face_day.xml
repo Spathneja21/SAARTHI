@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Enzo's face for the home-screen widget (day), drawn from the app's
+     avatar geometry (saarthi_avatar.dart _Geo, 672 x 485 units). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="67.2dp"
+    android:height="48.5dp"
+    android:viewportWidth="672"
+    android:viewportHeight="485">
+    <path android:fillColor="#FEFEFE" android:pathData="M0.90,34.52H36.59V450.32H0.90Z M635.41,34.52H671.10V450.32H635.41Z M36.56,0.42H635.37V34.54H36.56Z M36.56,450.29H635.37V484.41H36.56Z" />
+    <path android:fillColor="#FF8032" android:pathData="M36.59,34.52H635.41V450.27H36.59Z" />
+    <path android:fillColor="#000000" android:pathData="M82.32,93.60H579.51V319.68H82.32Z" />
+    <path android:fillColor="#5CE1E6" android:pathData="M153.54,138.48H216.11V274.61H153.54Z M445.55,138.48H508.12V274.61H445.55Z" />
+</vector>

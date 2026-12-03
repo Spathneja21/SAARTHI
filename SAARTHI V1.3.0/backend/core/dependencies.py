@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import decode_token
+from core.auth import LOCAL_AUTH, decode_token
 from core.database import get_db
 from core.firebase_auth import FirebaseNotConfigured, verify_firebase_token
 from models.models import User
@@ -101,10 +101,14 @@ async def get_current_user(
 
     # Local JWTs (from /login, /register) are HS256-signed with our own secret, so a
     # genuine Firebase token always fails this decode and falls through below.
-    try:
-        user_id = decode_token(token)
-    except Exception:
-        user_id = None
+    # Only when local accounts are enabled (core/auth.py); otherwise every token
+    # must be a Firebase one.
+    user_id = None
+    if LOCAL_AUTH:
+        try:
+            user_id = decode_token(token)
+        except Exception:
+            user_id = None
 
     if user_id is not None:
         result = await db.execute(select(User).where(User.id == uuid.UUID(user_id)))

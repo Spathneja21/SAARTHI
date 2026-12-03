@@ -55,7 +55,9 @@ class ScheduleStore extends ChangeNotifier {
   }
 
   bool hasAnyWeeklyEntry() {
-    return _entries.any((entry) => entry.recurrence == ScheduleRecurrence.weekly);
+    return _entries.any(
+      (entry) => entry.recurrence == ScheduleRecurrence.weekly,
+    );
   }
 
   void addWeeklyEntry({
@@ -66,11 +68,7 @@ class ScheduleStore extends ChangeNotifier {
   }) {
     final today = DateTime.now();
     final offset = weekday - today.weekday;
-    final anchorDate = DateTime(
-      today.year,
-      today.month,
-      today.day + offset,
-    );
+    final anchorDate = DateTime(today.year, today.month, today.day + offset);
 
     addEntry(
       ScheduleEntry(

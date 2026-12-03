@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/data/models/user_profile.dart';
+import '../avatar/saarthi_avatar.dart';
 import '../home/home_screen.dart';
+import 'onboarding_flow.dart';
 
 class OnboardingCompleteScreen extends StatefulWidget {
-  const OnboardingCompleteScreen({
-    super.key,
-    required this.profile,
-  });
+  const OnboardingCompleteScreen({super.key, required this.profile});
 
   final UserProfile profile;
 
@@ -18,26 +17,19 @@ class OnboardingCompleteScreen extends StatefulWidget {
       _OnboardingCompleteScreenState();
 }
 
-class _OnboardingCompleteScreenState extends State<OnboardingCompleteScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+class _OnboardingCompleteScreenState extends State<OnboardingCompleteScreen> {
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    )..repeat(reverse: true);
-
-    _timer = Timer(const Duration(milliseconds: 2200), _goToHome);
+    // Long enough for Enzo's celebration hop to land and the line to be read.
+    _timer = Timer(const Duration(milliseconds: 3000), _goToHome);
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _controller.dispose();
     super.dispose();
   }
 
@@ -46,9 +38,7 @@ class _OnboardingCompleteScreenState extends State<OnboardingCompleteScreen>
       return;
     }
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => HomeScreen(profile: widget.profile),
-      ),
+      MaterialPageRoute(builder: (_) => HomeScreen(profile: widget.profile)),
     );
   }
 
@@ -64,22 +54,18 @@ class _OnboardingCompleteScreenState extends State<OnboardingCompleteScreen>
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  'Now that I have your fixed schedule, lets get started',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    height: 1.45,
-                  ),
+                // Flies in from the corner of the setup page.
+                const Hero(
+                  tag: OnboardingFlow.enzoHeroTag,
+                  child: SaarthiAvatar(size: 120, mood: AvatarMood.celebrate),
                 ),
                 const SizedBox(height: 24),
-                FadeTransition(
-                  opacity:
-                      Tween<double>(begin: 0.35, end: 1).animate(_controller),
-                  child: const SizedBox(
-                    width: 42,
-                    height: 42,
-                    child: CircularProgressIndicator(strokeWidth: 3),
+                Text(
+                  "Now that I have your fixed schedule, let's get started.",
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.45,
                   ),
                 ),
               ],

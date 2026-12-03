@@ -3,25 +3,14 @@ from core.tz import now as ist_now
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from models.models import Task, ScheduledSlot, TaskStatus
+# Shared with the CP-SAT bridge so every scorer agrees on what an hour is worth.
+from services.energy import DEFAULT_ENERGY, ENERGY_REQUIREMENT
+from saarthi.config import DEFAULT_CONFIG
 import uuid
 
 
 def _now():
     return ist_now()
-
-
-# ── Energy curve ──────────────────────────────────────────────────────────────
-# Static default, shared with cpsat_bridge (ml/energy_curve.py). suggest_slots
-# only covers 08-22, so the old copy's different 0h/5h values never mattered.
-from ml.energy_curve import DEFAULT_ENERGY
-
-ENERGY_REQUIREMENT = {
-    "very_low": 0.2,
-    "low"     : 0.4,
-    "medium"  : 0.6,
-    "high"    : 0.8,
-    "peak"    : 1.0,
-}
 
 
 async def get_booked_slots(
@@ -30,15 +19,17 @@ async def get_booked_slots(
     db: AsyncSession,
 ) -> list[tuple[datetime, datetime]]:
     """Return all active booked slots for a user on a given date."""
-    day_start = date.replace(hour=0,  minute=0,  second=0,  microsecond=0)
-    day_end   = date.replace(hour=23, minute=59, second=59, microsecond=0)
+    day_start = date.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end   = day_start + timedelta(days=1)
 
+    # Anything overlapping the day blocks time in it, including a slot that
+    # runs past midnight in either direction.
     result = await db.execute(
         select(ScheduledSlot).where(
-            ScheduledSlot.user_id        == user_id,
-            ScheduledSlot.is_active      == True,
-            ScheduledSlot.scheduled_start >= day_start,
-            ScheduledSlot.scheduled_end   <= day_end,
+            ScheduledSlot.user_id         == user_id,
+            ScheduledSlot.is_active       == True,
+            ScheduledSlot.scheduled_start <  day_end,
+            ScheduledSlot.scheduled_end   >  day_start,
         ).order_by(ScheduledSlot.scheduled_start)
     )
     slots = result.scalars().all()
@@ -56,12 +47,10 @@ def find_free_gaps(
     Returns list of (gap_start, gap_end) tuples.
     Work hours: 08:00 — 22:00 by default.
     """
-    day_start = date.replace(
-        hour=work_start, minute=0, second=0, microsecond=0
-    )
-    day_end = date.replace(
-        hour=work_end, minute=0, second=0, microsecond=0
-    )
+    # By offset from midnight, not replace(hour=...), so work_end can be 24.
+    midnight  = date.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_start = midnight + timedelta(hours=work_start)
+    day_end   = midnight + timedelta(hours=work_end)
 
     # Sort booked slots
     booked_sorted = sorted(booked, key=lambda x: x[0])
@@ -70,8 +59,10 @@ def find_free_gaps(
     cursor = day_start
 
     for slot_start, slot_end in booked_sorted:
-        if slot_start > cursor:
-            gaps.append((cursor, slot_start))
+        # Gaps stay inside work hours: a booking after work_end (or on the
+        # next day) must not stretch the last gap past it.
+        if slot_start > cursor and cursor < day_end:
+            gaps.append((cursor, min(slot_start, day_end)))
         cursor = max(cursor, slot_end)
 
     # Gap after last booking until end of work day
@@ -135,7 +126,19 @@ async def suggest_slots(
     """
     Main entry point — suggest best time slots for a task on a given date.
     Returns up to max_suggestions ranked slot suggestions.
+
+    Shubham's suggester and score_slot formula, unchanged, with the same
+    constraints the planner obeys applied to the free gaps:
+      - the user's fixed commitments (classes, work) are busy time;
+      - other tasks' active slots are busy time, but the task's own slot is
+        not, as CP-SAT also excludes a task's own slot when re-placing it;
+      - nothing starts in the past: a gap that has begun starts at the next
+        5-minute mark (round_up_to, the planner's own anchor);
+      - the day is the planner's (saarthi/config.py), so the user's "Sleep"
+        commitment bounds it, as it does for CP-SAT.
     """
+    from services.cpsat_bridge import round_up_to, timetable_events   # cpsat_bridge imports this module
+
     # Load task
     result = await db.execute(
         select(Task).where(
@@ -155,14 +158,36 @@ async def suggest_slots(
             f"Task status is {task.status.value} — cannot schedule"
         )
 
-    # Get booked slots for the day
-    booked = await get_booked_slots(user_id, date, db)
+    # Busy time for the day: other tasks' slots plus fixed commitments.
+    day0 = date.replace(hour=0, minute=0, second=0, microsecond=0)
+    day1 = day0 + timedelta(days=1)
+    others = (await db.execute(select(ScheduledSlot).where(
+        ScheduledSlot.user_id         == user_id,
+        ScheduledSlot.is_active       == True,                    # noqa: E712
+        ScheduledSlot.task_id         != task.id,
+        ScheduledSlot.scheduled_start <  day1,
+        ScheduledSlot.scheduled_end   >  day0,
+    ))).scalars().all()
+    fixed = await timetable_events(user_id, db, day0, day1)
+    booked = ([(s.scheduled_start, s.scheduled_end) for s in others]
+              + [(e.start, e.end) for e in fixed])
 
-    # Find free gaps
-    gaps = find_free_gaps(booked, date)
+    # Find free gaps, minus any part already behind us
+    earliest = round_up_to(_now())
+    gaps = [(max(start, earliest), end)
+            for start, end in find_free_gaps(
+                booked, date,
+                # The planner's own day: sleep is a fixed commitment above.
+                work_start=DEFAULT_CONFIG.day_start_hour,
+                work_end=DEFAULT_CONFIG.day_end_hour,
+            )
+            if end > earliest]
 
-    # Filter gaps that fit the task duration
+    # Filter gaps that fit the task duration, and finish by its deadline:
+    # a suggestion after the deadline would make the task late by choice.
     duration_minutes = task.estimated_duration
+    if task.deadline is not None:
+        gaps = [(start, min(end, task.deadline)) for start, end in gaps if start < task.deadline]
     valid_gaps = [
         (start, end) for start, end in gaps
         if (end - start).total_seconds() / 60 >= duration_minutes
@@ -227,7 +252,9 @@ async def book_slot(
             ScheduledSlot.scheduled_end   > slot_start,
         )
     )
-    conflict = result.scalar_one_or_none()
+    # first(), not scalar_one_or_none(): a booking can overlap several
+    # sessions, which made the latter raise (500) instead of refusing.
+    conflict = result.scalars().first()
     if conflict:
         raise ValueError(
             f"Slot conflicts with an existing booking "
@@ -253,18 +280,47 @@ async def get_day_schedule(
     date    : datetime,
     db      : AsyncSession,
 ) -> list[dict]:
-    """Return full day schedule with task details."""
-    day_start = date.replace(hour=0,  minute=0,  second=0,  microsecond=0)
-    day_end   = date.replace(hour=23, minute=59, second=59, microsecond=0)
+    """Return full day schedule with task details: every slot that *starts*
+    that day. (Requiring it to also end by 23:59:59 dropped a session ending at
+    midnight, or one moved across it, from every day's view.)"""
+    day_start = date.replace(hour=0, minute=0, second=0, microsecond=0)
+    return await _slot_rows(
+        user_id, db,
+        ScheduledSlot.scheduled_start >= day_start,
+        ScheduledSlot.scheduled_start <  day_start + timedelta(days=1),
+    )
 
+
+async def get_upcoming_schedule(
+    user_id : uuid.UUID,
+    start   : datetime,
+    end     : datetime,
+    db      : AsyncSession,
+) -> list[dict]:
+    """Every active slot still to finish between start and end.
+
+    A slot already under way at `start` is included: the app reminds the user
+    when it ends, so a session that started a minute ago still matters.
+    """
+    return await _slot_rows(
+        user_id, db,
+        ScheduledSlot.scheduled_end   > start,
+        ScheduledSlot.scheduled_start < end,
+    )
+
+
+async def _slot_rows(user_id: uuid.UUID, db: AsyncSession, *window) -> list[dict]:
+    """Active slots matching `window`, joined to their task, earliest first.
+
+    One shape for every schedule read, so the app parses them all the same way.
+    """
     result = await db.execute(
         select(ScheduledSlot, Task)
         .join(Task, Task.id == ScheduledSlot.task_id)
         .where(
-            ScheduledSlot.user_id        == user_id,
-            ScheduledSlot.is_active      == True,
-            ScheduledSlot.scheduled_start >= day_start,
-            ScheduledSlot.scheduled_end   <= day_end,
+            ScheduledSlot.user_id   == user_id,
+            ScheduledSlot.is_active == True,
+            *window,
         )
         .order_by(ScheduledSlot.scheduled_start)
     )
@@ -285,6 +341,10 @@ async def get_day_schedule(
             # creating it, so they can compare it against where it landed.
             "estimated_duration": task.estimated_duration,
             "deadline"  : task.deadline.isoformat() if task.deadline else None,
+            # The planner's view of this placement; null for hand-booked slots.
+            "behavioral_score"    : slot.behavioral_score,
+            "completion_prob"     : slot.completion_prob,
+            "procrastination_risk": slot.procrastination_risk,
         }
         for slot, task in rows
     ]

@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from typing import Annotated
+from datetime import datetime, time as clock_time, timedelta, timezone
 from core.tz import IST, now as ist_now
-from fastapi import FastAPI, Body, Depends, HTTPException, status
+from fastapi import FastAPI, Body, Depends, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_
@@ -9,7 +10,7 @@ import uuid
 
 from services.cpsat_bridge import run_cpsat_schedule
 from core.database import get_db, create_tables
-from core.auth import hash_password, verify_password, create_access_token
+from core.auth import LOCAL_AUTH, hash_password, verify_password, create_access_token
 from core.dependencies import get_current_user
 from models.models import (
     User, Task, TaskStatus, TaskCategory, EnergyLevel, FixedCommitment,
@@ -19,6 +20,7 @@ from schemas.schemas import (
     TaskCreate, TaskUpdate, TaskRead, TransitionRequest,
     BookSlotRequest, MoveSlotRequest, CpsatRequest, NudgeRequest,
     FixedCommitmentCreate, FixedCommitmentRead,
+    VoiceParseRequest, VoiceParseResponse, VoiceHeard, VoiceTaskMatch,
     NotificationCreate, NotificationRead, NotificationRespond,
     VoiceTextRequest, VoiceAudioRequest, VoiceConfirmRequest,
     RescheduleRequest, AbandonRequest,
@@ -30,13 +32,18 @@ from services.task_service import (
 )
 from services.nudge_service import evaluate_and_log
 
-from ml.ml_features import extract_features
+from ml import registry
+from ml.ml_features import RESOLVED_STATUSES, extract_features, task_features
 from ml.ml_train import train, predict_completion
 from ml.lgbm_train import train_procrastination, predict_procrastination_risk
 from services.analytics_service import build_behavior_profile, get_behavior_profile
 from services.scheduler_service import (
-    suggest_slots, book_slot, get_day_schedule
+    suggest_slots, book_slot, get_day_schedule, get_upcoming_schedule
 )
+from voice.llm_fallback import parse_voice
+from voice.matcher import match_tasks
+from voice.replies import NEEDS_MATCH, build_reply
+from voice.resolver import resolve
 
 # Runs on app startup/shutdown: creates DB tables before serving requests.
 @asynccontextmanager
@@ -69,7 +76,12 @@ def root():
 
 
 # Creates a new user account, hashing the password and rejecting duplicate emails.
-@app.post("/register", response_model=UserRead, status_code=201)
+def _require_local_auth():
+    """/register and /login exist only while local accounts are on (core/auth.py)."""
+    if not LOCAL_AUTH:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+@app.post("/register", response_model=UserRead, status_code=201, dependencies=[Depends(_require_local_auth)])
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).where(User.email == payload.email))
     if result.scalar_one_or_none():
@@ -94,7 +106,7 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
 # Verifies email/password and issues a JWT access token.
 # Legacy: the Flutter app authenticates through Firebase and never calls this.
 # Retained for curl-based testing of password accounts created via /register.
-@app.post("/login", response_model=TokenResponse)
+@app.post("/login", response_model=TokenResponse, dependencies=[Depends(_require_local_auth)])
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).where(User.email == payload.email))
     user = result.scalar_one_or_none()
@@ -239,10 +251,22 @@ async def api_update_task(
     if not fields:
         raise HTTPException(status_code=422, detail="No fields to update")
 
+    # A pinned task (user-chosen time) keeps its time when its length changes,
+    # so its booking has to follow: its last session grows or shrinks by the
+    # difference. It used to keep the old length (60 of 120 min booked).
+    resize = await _pinned_resize(task_id, current_user.id, fields, db)
+
     try:
         task = await update_task(task_id, current_user.id, fields, db)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    if resize is not None:
+        from sqlalchemy import update as sql_update
+        from models.models import ScheduledSlot
+        slot_id, new_end = resize
+        await db.execute(sql_update(ScheduledSlot).where(ScheduledSlot.id == slot_id)
+                         .values(scheduled_end=new_end))
+        await db.commit()
     # intents.md /modify: details that change where a task fits send it back to
     # the planner as DRAFT. A pinned task (user-chosen time) keeps its slot.
     slots = await active_slots(task.id, db)
@@ -253,6 +277,36 @@ async def api_update_task(
 
 
 REPLAN_FIELDS = {"estimated_duration", "deadline", "energy_requirement", "category"}
+
+
+async def _pinned_resize(task_id, user_id, fields: dict, db: AsyncSession):
+    """For a length change on a pinned task: (its last session's id, new end),
+    or None when there's nothing to resize. 409 if the longer session would
+    run into something, 422 if the new length leaves its last session empty;
+    either way nothing is saved."""
+    from fastapi.encoders import jsonable_encoder
+    minutes = fields.get("estimated_duration")
+    task = await get_task(task_id, user_id, db) if minutes else None
+    if task is None or minutes == task.estimated_duration:
+        return None
+    pinned = sorted((s for s in await active_slots(task_id, db) if s.created_by == "user"),
+                    key=lambda s: s.scheduled_start)
+    if not pinned:
+        return None
+    last = pinned[-1]
+    booked = sum((s.scheduled_end - s.scheduled_start).total_seconds() / 60 for s in pinned)
+    new_end = last.scheduled_end + timedelta(minutes=minutes - booked)
+    if new_end <= last.scheduled_start:
+        raise HTTPException(status_code=422, detail="Too short for its sessions: move or drop one first.")
+    if new_end > last.scheduled_end:
+        conflicts = [c for c in await find_conflicts(user_id, last.scheduled_end, new_end, db)
+                     if c.get("task_id") != task_id]
+        if conflicts:
+            raise HTTPException(status_code=409, detail=jsonable_encoder({
+                "message": "There isn't room after it for the extra time",
+                "requested": {"start": last.scheduled_start, "end": new_end},
+                "conflicts": conflicts}))
+    return last.id, new_end
 
 
 # intents.md /reschedule. One of: new_start (move to a fixed time, pinned, no
@@ -358,9 +412,10 @@ async def api_postpone_task(
     current_user : User = Depends(get_current_user),
 ):
     try:
-        return await resolve_task(task_id, current_user.id, TaskStatus.POSTPONED, db)
+        task = await resolve_task(task_id, current_user.id, TaskStatus.POSTPONED, db)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    return await _free_slots(task, current_user.id, db)
 
 
 @app.post("/tasks/{task_id}/skip", response_model=TaskRead)
@@ -370,9 +425,24 @@ async def api_skip_task(
     current_user : User = Depends(get_current_user),
 ):
     try:
-        return await resolve_task(task_id, current_user.id, TaskStatus.SKIPPED, db)
+        task = await resolve_task(task_id, current_user.id, TaskStatus.SKIPPED, db)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    return await _free_slots(task, current_user.id, db)
+
+
+async def _free_slots(task, user_id, db: AsyncSession):
+    """Postpone / Skip give the task's time back. Leaving the block active
+    showed it on the timeline as if nothing had happened, and kept that time
+    blocked for other tasks. The app then plans the task again with
+    `not_before` (POST /schedule/cpsat) to give it a new, later time."""
+    slots = await active_slots(task.id, db)
+    for s in slots:
+        s.is_active = False
+    if slots:
+        await db.commit()
+        task = await get_task(task.id, user_id, db)
+    return task
 
 
 # Moves a task to a new status through the valid state-machine transitions.
@@ -449,14 +519,11 @@ async def api_train(
     current_user : User = Depends(get_current_user),
 ):
     df = await extract_features(db)
-
-    if df.empty:
-        return {
-            "status" : "not enough data",
-            "message": "Complete or abandon at least 10 tasks first",
-        }
-
-    metrics = train(df)
+    try:
+        metrics = train(df)
+    except ValueError as e:
+        # Too little data is an expected state, not a server error.
+        return {"status": "not enough data", "message": str(e)}
     return {"status": "trained", "metrics": metrics}
 
 
@@ -471,34 +538,15 @@ async def api_predict(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    category_map = {
-        "deep_work": 0, "admin": 1, "learning": 2,
-        "meeting": 3, "personal": 4, "health": 5,
-    }
-    energy_map = {
-        "very_low": 0, "low": 1, "medium": 2, "high": 3, "peak": 4,
-    }
-
-    from datetime import datetime, timezone
     now = ist_now()
-
-    features = {
-        "estimated_duration"    : task.estimated_duration,
-        "priority"              : task.priority,
-        "category_enc"          : category_map.get(task.category.value, 0),
-        "energy_requirement_enc": energy_map.get(task.energy_requirement.value, 2),
-        "procrastination_count" : task.procrastination_count,
-        "reschedule_count"      : task.reschedule_count,
-        "skip_count"            : task.skip_count,
-        "hour_of_day"           : now.hour,
-        "day_of_week"           : now.weekday(),
-    }
+    features = task_features(task, now.hour, now.weekday())
 
     prob = predict_completion(features)
     return {
         "task_id"               : task_id,
         "title"                 : task.title,
         "completion_probability": prob,
+        "model_source"          : registry.model_source(registry.COMPLETION),
         "interpretation"        : (
             "likely to complete" if prob >= 0.6
             else "at risk of procrastination" if prob <= 0.4
@@ -513,14 +561,10 @@ async def api_train_procrastination(
     current_user : User = Depends(get_current_user),
 ):
     df = await extract_features(db)
-
-    if df.empty:
-        return {
-            "status" : "not enough data",
-            "message": "Complete or abandon at least 10 tasks first",
-        }
-
-    metrics = train_procrastination(df)
+    try:
+        metrics = train_procrastination(df)
+    except ValueError as e:
+        return {"status": "not enough data", "message": str(e)}
     return {"status": "trained", "metrics": metrics}
 
 
@@ -535,28 +579,8 @@ async def api_predict_procrastination(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    category_map = {
-        "deep_work": 0, "admin": 1, "learning": 2,
-        "meeting"  : 3, "personal": 4, "health": 5,
-    }
-    energy_map = {
-        "very_low": 0, "low": 1, "medium": 2, "high": 3, "peak": 4,
-    }
-
-    from datetime import datetime, timezone
     now = ist_now()
-
-    features = {
-        "estimated_duration"      : task.estimated_duration,
-        "priority"                : task.priority,
-        "category_enc"            : category_map.get(task.category.value, 0),
-        "energy_requirement_enc"  : energy_map.get(task.energy_requirement.value, 2),
-        "procrastination_count"   : task.procrastination_count,
-        "reschedule_count"        : task.reschedule_count,
-        "skip_count"              : task.skip_count,
-        "hour_of_day"             : now.hour,
-        "day_of_week"             : now.weekday(),
-    }
+    features = task_features(task, now.hour, now.weekday())
 
     risk = predict_procrastination_risk(features)
 
@@ -564,6 +588,7 @@ async def api_predict_procrastination(
         "task_id"               : task_id,
         "title"                 : task.title,
         "procrastination_risk"  : risk,
+        "model_source"          : registry.model_source(registry.PROCRASTINATION),
         "interpretation"        : (
             "high risk — likely to delay"    if risk >= 0.6
             else "low risk — likely to start" if risk <= 0.3
@@ -626,6 +651,28 @@ async def api_get_profile(
         "most_procrastinated_category" : profile.most_procrastinated_category,
         "last_updated"                 : profile.last_updated,
     }
+
+# Which prediction source is live, and how far the app is from training its own.
+# The models are global (trained across every account), so the count is too.
+@app.get("/ml/status")
+async def api_ml_status(
+    db           : AsyncSession = Depends(get_db),
+    current_user : User = Depends(get_current_user),
+):
+    from sqlalchemy import func
+
+    resolved = (await db.execute(
+        select(func.count(Task.id)).where(Task.status.in_(RESOLVED_STATUSES))
+    )).scalar() or 0
+
+    return {
+        "model_source"          : registry.model_source(registry.COMPLETION),
+        "resolved_tasks"        : resolved,
+        "min_samples"           : registry.MIN_SAMPLES,
+        "completion_model"      : registry.read_meta(registry.COMPLETION),
+        "procrastination_model" : registry.read_meta(registry.PROCRASTINATION),
+    }
+
 
 # Queues an async model retraining job on the Celery worker.
 @app.post("/ml/retrain")
@@ -694,28 +741,8 @@ async def api_suggest_slots(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    category_map = {
-        "deep_work": 0, "admin": 1, "learning": 2,
-        "meeting"  : 3, "personal": 4, "health": 5,
-    }
-    energy_map = {
-        "very_low": 0, "low": 1, "medium": 2, "high": 3, "peak": 4,
-    }
-
-    features = {
-        "estimated_duration"      : task.estimated_duration,
-        "priority"                : task.priority,
-        "category_enc"            : category_map.get(task.category.value, 0),
-        "energy_requirement_enc"  : energy_map.get(task.energy_requirement.value, 2),
-        "procrastination_count"   : task.procrastination_count,
-        "reschedule_count"        : task.reschedule_count,
-        "skip_count"              : task.skip_count,
-        "hour_of_day"             : ist_now().hour,
-        "day_of_week"             : ist_now().weekday(),
-    }
-
-    from ml.ml_train import predict_completion
-    from ml.lgbm_train import predict_procrastination_risk
+    now = ist_now()
+    features = task_features(task, now.hour, now.weekday())
     comp_prob = predict_completion(features)
     proc_risk = predict_procrastination_risk(features)
 
@@ -751,6 +778,17 @@ async def api_book_slot(
     """Book a specific slot for a task."""
     if payload.slot_end <= payload.slot_start:
         raise HTTPException(status_code=422, detail="slot_end must be after slot_start")
+    start = payload.slot_start if payload.slot_start.tzinfo else payload.slot_start.replace(tzinfo=IST)
+    end = payload.slot_end if payload.slot_end.tzinfo else payload.slot_end.replace(tzinfo=IST)
+    if start < ist_now() - timedelta(minutes=1):
+        raise HTTPException(status_code=422, detail="slot_start is in the past")
+    # Same rule as adding a fixed task: not on a commitment (sleep, a class)
+    # or another session. book_slot alone checked only sessions.
+    conflicts = await find_conflicts(current_user.id, start, end, db)
+    if conflicts:
+        from fastapi.encoders import jsonable_encoder
+        raise HTTPException(status_code=409, detail=jsonable_encoder({
+            "message": "That time is already taken", "conflicts": conflicts}))
 
     try:
         slot = await book_slot(
@@ -799,6 +837,20 @@ async def api_user_moved_slot(
     if not old_slot:
         raise HTTPException(status_code=404, detail="Slot not found")
 
+    new_start = payload.new_start if payload.new_start.tzinfo else payload.new_start.replace(tzinfo=IST)
+    new_end   = payload.new_end if payload.new_end.tzinfo else payload.new_end.replace(tzinfo=IST)
+    # A minute of grace for a drop made right at "now".
+    if new_start < ist_now() - timedelta(minutes=1):
+        raise HTTPException(status_code=422, detail="new_start is in the past")
+    # Same rule as /reschedule's fixed time: the user may not drop a session
+    # onto a class or another task. Its own task's sessions don't count.
+    conflicts = [c for c in await find_conflicts(current_user.id, new_start, new_end, db)
+                 if c.get("task_id") != old_slot.task_id]
+    if conflicts:
+        from fastapi.encoders import jsonable_encoder
+        raise HTTPException(status_code=409, detail=jsonable_encoder({
+            "message": "That time is already taken", "conflicts": conflicts}))
+
     # Flip the row save_assignments logged when CP-SAT suggested this slot, rather
     # than inserting a second one: a new row would leave the original counted as
     # kept, and would credit the rejection to the hour the user moved *to*. The
@@ -824,12 +876,29 @@ async def api_user_moved_slot(
         feedback.was_kept          = False
         feedback.user_chosen_start = payload.new_start
 
-    # Update the slot
-    old_slot.scheduled_start = payload.new_start
-    old_slot.scheduled_end   = payload.new_end
+    # Update the slot. It is the user's time now, so the planner must not move
+    # it again: "Plan my day" re-placed AI slots, which quietly undid a drag.
+    old_slot.scheduled_start = new_start
+    old_slot.scheduled_end   = new_end
+    old_slot.created_by      = "user"
 
     await db.commit()
     return {"status": "moved", "preference_recorded": feedback is not None}
+
+
+# Every session still to come in the next `days` days, in one call. The app
+# schedules its reminders from this, so it can look a week ahead without
+# fetching each day separately.
+@app.get("/schedule/upcoming")
+async def api_upcoming_schedule(
+    days         : int = Query(default=7, ge=1, le=14),
+    db           : AsyncSession = Depends(get_db),
+    current_user : User = Depends(get_current_user),
+):
+    start = ist_now()
+    return await get_upcoming_schedule(
+        current_user.id, start, start + timedelta(days=days), db
+    )
 
 
 # Returns a day's booked slots plus the free gaps between them.
@@ -881,6 +950,9 @@ async def api_day_schedule(
 # Deletes every scheduled slot for the current user, leaving the tasks themselves intact.
 @app.delete("/schedule/slots")
 async def api_clear_slots(
+    with_tasks   : Annotated[bool, Query(description=
+        "Also delete every unfinished task (a full reset, used by the dashboard). "
+        "Default false: the app's 'Clear schedule' keeps tasks and returns them to Unplanned.")] = False,
     db           : AsyncSession = Depends(get_db),
     current_user : User = Depends(get_current_user),
 ):
@@ -890,16 +962,19 @@ async def api_clear_slots(
     result = await db.execute(
         delete(ScheduledSlot).where(ScheduledSlot.user_id == current_user.id)
     )
-    # Unfinished tasks go too, or the next CP-SAT run re-places them. Finished
-    # ones stay: they are the ML/RL training history.
-    tasks = await db.execute(
-        delete(Task).where(
-            Task.user_id == current_user.id,
-            Task.status.not_in([TaskStatus.COMPLETED, TaskStatus.ABANDONED, TaskStatus.SKIPPED]),
+    tasks_deleted = 0
+    if with_tasks:
+        # Unfinished tasks go too, or the next CP-SAT run re-places them. Finished
+        # ones stay: they are the ML/RL training history.
+        tasks = await db.execute(
+            delete(Task).where(
+                Task.user_id == current_user.id,
+                Task.status.not_in([TaskStatus.COMPLETED, TaskStatus.ABANDONED, TaskStatus.SKIPPED]),
+            )
         )
-    )
+        tasks_deleted = tasks.rowcount
     await db.commit()
-    return {"status": "cleared", "deleted": result.rowcount, "tasks_deleted": tasks.rowcount}
+    return {"status": "cleared", "deleted": result.rowcount, "tasks_deleted": tasks_deleted}
 
 
 # ── Fixed commitments ──────────────────────────────────────────────────────────
@@ -941,7 +1016,38 @@ async def api_create_commitment(
     db.add(commitment)
     await db.commit()
     await db.refresh(commitment)
+    await _clear_commitment(commitment, current_user.id, db)
     return commitment
+
+
+async def _clear_commitment(commitment, user_id, db: AsyncSession) -> None:
+    """Planner-placed sessions that a new commitment lands on are planned
+    again around it. Nothing re-planned before, so they sat under the class
+    until the next "Plan my day". Pinned sessions are the user's and stay
+    (the app flags them as clashing)."""
+    from models.models import ScheduledSlot
+    from services.cpsat_bridge import timetable_events
+
+    now = ist_now()
+    events = [e for e in await timetable_events(user_id, db, now, now + timedelta(days=14))
+              if e.id.startswith(f"commitment_{commitment.id}_")]
+    if not events:
+        return
+    rows = await db.execute(
+        select(ScheduledSlot.task_id, ScheduledSlot.scheduled_start, ScheduledSlot.scheduled_end)
+        .join(Task, Task.id == ScheduledSlot.task_id)
+        .where(
+            ScheduledSlot.user_id    == user_id,
+            ScheduledSlot.is_active  == True,             # noqa: E712
+            ScheduledSlot.created_by != "user",
+            ScheduledSlot.scheduled_end > now,
+            Task.status.in_([TaskStatus.DRAFT, TaskStatus.SCHEDULED,
+                             TaskStatus.POSTPONED, TaskStatus.PARTIALLY_DONE]),
+        )
+    )
+    hit = {tid for tid, s, e in rows.all() if any(s < ev.end and ev.start < e for ev in events)}
+    if hit:
+        await run_cpsat_schedule(user_id=user_id, db=db, task_ids=list(hit))
 
 
 @app.delete("/schedule/commitments/{commitment_id}", status_code=204)
@@ -1259,12 +1365,76 @@ async def api_cpsat_schedule(
     task_ids = payload.task_ids if payload else None
 
     result = await run_cpsat_schedule(
-        user_id  = current_user.id,
-        db       = db,
-        task_ids = task_ids,
+        user_id    = current_user.id,
+        db         = db,
+        task_ids   = task_ids,
+        not_before = payload.not_before if payload else None,
     )
     return result
 
+# ── Voice ──────────────────────────────────────────────────────────────────────
+
+# Interprets a spoken command (transcribed on the phone) without changing anything.
+# The app shows the result for the user to confirm, then applies it through the
+# ordinary task routes — so validation and task history stay in one place, and a
+# misheard "delete" can never delete on its own.
+@app.post("/voice/parse", response_model=VoiceParseResponse)
+async def api_voice_parse(
+    payload      : VoiceParseRequest,
+    db           : AsyncSession = Depends(get_db),
+    current_user : User = Depends(get_current_user),
+):
+    now      = ist_now()
+    # Rules first; a free LLM only when the rules are unsure (voice/llm_fallback.py).
+    parsed, source = await parse_voice(payload.text, now)
+    resolved = resolve(parsed, now)
+
+    # Only open tasks are candidates: "mark gym as done" should not land on
+    # last week's already-completed gym session.
+    matches = []
+    if parsed["intent"] in NEEDS_MATCH:
+        open_tasks = [
+            t for t in await list_tasks(current_user.id, db)
+            if t.status not in RESOLVED_STATUSES
+        ]
+        matches = match_tasks(parsed["task_name"], open_tasks)
+
+    day_items = []
+    if parsed["intent"] == "show_tasks":
+        day   = resolved.day or now.date()
+        slots = await get_day_schedule(
+            current_user.id, datetime.combine(day, clock_time(0), tzinfo=IST), db
+        )
+        day_items = [(s["title"], datetime.fromisoformat(s["start"])) for s in slots]
+
+    reply = build_reply(
+        parsed, resolved, now,
+        matched_title = matches[0][0].title if matches else None,
+        day_items     = day_items,
+    )
+
+    return VoiceParseResponse(
+        intent           = parsed["intent"],
+        raw_text         = parsed["raw_text"],
+        task_name        = parsed["task_name"],
+        duration_minutes = parsed["duration_minutes"],
+        priority         = resolved.priority,
+        deadline         = resolved.deadline,
+        spoken_at        = resolved.spoken_at,
+        day              = resolved.day,
+        heard            = VoiceHeard(
+            date     = parsed["date"],
+            time     = parsed["time"],
+            deadline = parsed["deadline"],
+            priority = parsed["priority"],
+        ),
+        matches = [
+            VoiceTaskMatch(task_id=task.id, title=task.title, score=round(s, 2))
+            for task, s in matches
+        ],
+        reply  = reply,
+        source = source,
+    )
 
 # Read-only: the two curves compute_slot_scores blends into CP-SAT's placement
 # score. For the Pipeline tab — never used by scheduling itself.
@@ -1293,20 +1463,31 @@ async def api_energy_curve(
 
 # Testing clock: every ist_now() in the app (task events, scheduler, ML hour
 # features, RL decay) follows this. JWT expiry stays on real time.
+#
+# The offset is process-wide — it moves time for EVERY user — so these routes
+# exist only when AURA_DEBUG=1 (local testing); otherwise they answer 404.
+import os as _os
+
+
+def _require_debug():
+    if _os.getenv("AURA_DEBUG", "0") != "1":
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
 def _clock_state():
     from core.tz import offset
     return {"now": ist_now(), "real_now": datetime.now(IST),
             "offset_seconds": offset().total_seconds(), "fake": offset().total_seconds() != 0}
 
 
-@app.get("/debug/clock")
+@app.get("/debug/clock", dependencies=[Depends(_require_debug)])
 async def api_get_clock(current_user: User = Depends(get_current_user)):
     return _clock_state()
 
 
 # Body: {"target": "2026-11-20T09:00:00+05:30"} to jump, {"advance_minutes": 60}
 # to step forward from the current fake time, or {} to go back to real time.
-@app.post("/debug/clock")
+@app.post("/debug/clock", dependencies=[Depends(_require_debug)])
 async def api_set_clock(
     target          : datetime | None = Body(None),
     advance_minutes : int | None = Body(None),

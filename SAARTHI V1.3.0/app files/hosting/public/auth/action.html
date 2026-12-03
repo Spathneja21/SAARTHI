@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Saarthi</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/auth/action.css">
+<script src="/enzo.js" defer></script>
+<script type="module" src="/auth/action.js"></script>
+</head>
+<body>
+<main class="card" aria-live="polite">
+  <enzo-avatar id="enzo" mood="thinking" no-poke label="Enzo, Saarthi's assistant"></enzo-avatar>
+
+  <!-- Checking the link. -->
+  <section data-view="checking">
+    <h1>One moment…</h1>
+    <p>Checking your link.</p>
+  </section>
+
+  <!-- Reset: on a phone, offer the app first. -->
+  <section data-view="choose" hidden>
+    <h1>Reset your password</h1>
+    <p>for <strong data-slot="email"></strong></p>
+    <a class="button" data-slot="open-reset" href="#">Open Saarthi</a>
+    <button class="link" type="button" data-action="show-form">Or set it here</button>
+  </section>
+
+  <!-- Reset: the form. -->
+  <section data-view="form" hidden>
+    <h1>Choose a new password</h1>
+    <p>for <strong data-slot="email"></strong></p>
+    <form novalidate>
+      <input type="text" name="username" autocomplete="username" data-slot="email-field" hidden readonly>
+      <label>
+        <span>New password</span>
+        <span class="field">
+          <input id="password" type="password" autocomplete="new-password" minlength="6" required>
+          <button class="reveal" type="button" data-action="reveal" aria-label="Show password">Show</button>
+        </span>
+      </label>
+      <label>
+        <span>Confirm new password</span>
+        <input id="confirm" type="password" autocomplete="new-password" minlength="6" required>
+      </label>
+      <p class="error" data-slot="form-error" role="alert" hidden></p>
+      <button class="button" type="submit">Save new password</button>
+    </form>
+  </section>
+
+  <!-- Done. -->
+  <section data-view="done" hidden>
+    <h1 data-slot="done-title">Password changed</h1>
+    <p data-slot="done-body">You can sign in to Saarthi with your new password.</p>
+    <a class="button" data-slot="open-login" href="saarthi://login" hidden>Open Saarthi</a>
+  </section>
+
+  <!-- Something went wrong with the link. -->
+  <section data-view="error" hidden>
+    <h1>This link didn't work</h1>
+    <p data-slot="error"></p>
+    <a class="button" data-slot="open-app" href="saarthi://login" hidden>Open Saarthi</a>
+  </section>
+
+  <noscript><p>This page needs JavaScript to reset your password.</p></noscript>
+</main>
+<footer>Saarthi</footer>
+</body>
+</html>

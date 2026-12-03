@@ -7,6 +7,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:267790944430:android:d278b3dc8fce4df99a453f",
+        "android_client_info": {
+          "package_name": "com.auriga.saarthi"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyChtzk_I1315eF_C4ypsJUYkQot9Hjg4-g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:267790944430:android:7cbc7c7dad49a1c29a453f",
         "android_client_info": {
           "package_name": "com.example.saarthi"

@@ -90,4 +90,157 @@ void main() {
     expect(json.containsKey('estimated_duration'), isFalse);
     expect(json.containsKey('deadline'), isFalse);
   });
+
+  // ── Pre-filled from a voice command ─────────────────────────────────────────
+
+  testWidgets('spoken values reach the create request', (tester) async {
+    TaskCreateRequest? captured;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskEditorDialog.create(
+            initialDate: DateTime(2026, 10, 23),
+            initialTitle: 'database assignment',
+            initialDuration: 120,
+            initialPriority: 5,
+            initialDeadline: DateTime(2026, 10, 24, 15),
+            note: 'Heard: “add database assignment tomorrow at 3 PM”',
+            onCreate: (r) => captured = r,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('database assignment'), findsOneWidget);
+    expect(find.textContaining('Heard:'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+    await tester.pump();
+
+    expect(captured, isNotNull);
+    expect(captured!.title, 'database assignment');
+    expect(captured!.estimatedDuration, 120);
+    // Voice's "high" (5 on its 1–5 scale) is saved as High, 8 of 10.
+    expect(captured!.priority, 8);
+    // The spoken time, not the form's usual 14:00.
+    expect(captured!.deadline, DateTime(2026, 10, 24, 15));
+  });
+
+  test('spoken durations snap onto the slider', () {
+    expect(TaskEditorDialog.snapDuration(40), 45);
+    expect(TaskEditorDialog.snapDuration(120), 120);
+    expect(TaskEditorDialog.snapDuration(5), 15);
+    expect(TaskEditorDialog.snapDuration(600), 600);
+    expect(TaskEditorDialog.snapDuration(900), 720);
+  });
+
+  test('priority levels: stored numbers read by range, saved as 2/5/8', () {
+    expect([1, 3, 4, 6, 7, 10].map(PriorityLevel.fromStored), [
+      PriorityLevel.low,
+      PriorityLevel.low,
+      PriorityLevel.medium,
+      PriorityLevel.medium,
+      PriorityLevel.high,
+      PriorityLevel.high,
+    ]);
+    expect([2, 3, 5].map(PriorityLevel.fromVoice), [
+      PriorityLevel.low,
+      PriorityLevel.medium,
+      PriorityLevel.high,
+    ]);
+    expect(PriorityLevel.values.map((p) => p.value), [2, 5, 8]);
+  });
+
+  testWidgets('changing priority sends the new level', (tester) async {
+    TaskUpdateRequest? captured;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskEditorDialog.edit(task: _task(), onUpdate: (r) => captured = r),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('priority-levels')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('priority-levels')),
+        matching: find.text('High'),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+    await tester.pump();
+    expect(captured!.toJson(), {'priority': 8});
+  });
+
+  testWidgets('turning the deadline off clears it', (tester) async {
+    TaskUpdateRequest? captured;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskEditorDialog.edit(task: _task(), onUpdate: (r) => captured = r),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('deadline-switch')));
+    await tester.tap(find.byKey(const ValueKey('deadline-switch')));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+    await tester.pump();
+    final json = captured!.toJson();
+    expect(json.keys, ['deadline']);
+    expect(json['deadline'], isNull);
+  });
+
+  testWidgets('a new task without a deadline, with notes', (tester) async {
+    TaskCreateRequest? captured;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskEditorDialog.create(
+            initialDate: DateTime(2026, 10, 23),
+            initialTitle: 'Read',
+            onCreate: (r) => captured = r,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('deadline-switch')));
+    await tester.tap(find.byKey(const ValueKey('deadline-switch')));
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('notes-field')));
+    await tester.enterText(find.byKey(const ValueKey('notes-field')), 'Ch. 4');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+    await tester.pump();
+    expect(captured!.deadline, isNull);
+    expect(captured!.priority, 5);
+    expect(captured!.toJson()['description'], 'Ch. 4');
+    expect(captured!.toJson().containsKey('deadline'), isFalse);
+  });
+
+  testWidgets('a voice reschedule sends only the new deadline', (tester) async {
+    TaskUpdateRequest? captured;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskEditorDialog.edit(
+            task: _task(),
+            initialDeadline: DateTime(2026, 9, 26, 19),
+            onUpdate: (r) => captured = r,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+    await tester.pump();
+
+    expect(captured, isNotNull);
+    expect(captured!.toJson().keys, ['deadline']);
+  });
 }

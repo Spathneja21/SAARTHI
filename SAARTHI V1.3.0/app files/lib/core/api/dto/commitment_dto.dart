@@ -38,7 +38,16 @@ class FixedCommitmentDto {
     required this.startMinute,
     required this.endMinute,
     required this.isActive,
+    this.fromCalendar = false,
   });
+
+  /// The title every block copied from the phone's calendar is saved under.
+  ///
+  /// Only times go to the server; the event's real title stays on the phone
+  /// and is put back for display (see `CommitmentStore.calendarTitleOf`). The
+  /// title is also how the app recognises these rows again after a reinstall
+  /// or a sign-in on another phone, so it must never change.
+  static const calendarBlockTitle = 'Busy (calendar)';
 
   final String id;
   final String title;
@@ -56,6 +65,23 @@ class FixedCommitmentDto {
   final int startMinute;
   final int endMinute;
   final bool isActive;
+
+  /// Copied from the phone's calendar by `CalendarSyncStore`, not entered in
+  /// Saarthi. Stays true when [withTitle] swaps in the event's real title.
+  final bool fromCalendar;
+
+  /// The same commitment under another title, for display only.
+  FixedCommitmentDto withTitle(String newTitle) => FixedCommitmentDto(
+    id: id,
+    title: newTitle,
+    recurrence: recurrence,
+    weekday: weekday,
+    specificDate: specificDate,
+    startMinute: startMinute,
+    endMinute: endMinute,
+    isActive: isActive,
+    fromCalendar: fromCalendar,
+  );
 
   TimeOfDay get startTime =>
       TimeOfDay(hour: startMinute ~/ 60, minute: startMinute % 60);
@@ -92,10 +118,17 @@ class FixedCommitmentDto {
 
   factory FixedCommitmentDto.fromJson(Map<String, dynamic> json) {
     final rawDate = json['specific_date'] as String?;
+    final title = json['title'] as String;
+    final recurrence = CommitmentRecurrence.fromWire(
+      json['recurrence'] as String,
+    );
     return FixedCommitmentDto(
       id: json['id'] as String,
-      title: json['title'] as String,
-      recurrence: CommitmentRecurrence.fromWire(json['recurrence'] as String),
+      title: title,
+      recurrence: recurrence,
+      fromCalendar:
+          title == calendarBlockTitle &&
+          recurrence == CommitmentRecurrence.oneTime,
       weekday: json['weekday'] as int?,
       // A plain `YYYY-MM-DD` date, not a timestamp — parse as a wall-clock day
       // with no timezone shifting.
@@ -131,6 +164,30 @@ class FixedCommitmentCreateRequest {
         specificDate = null,
         startMinute = start.hour * 60 + start.minute,
         endMinute = end.hour * 60 + end.minute;
+
+  /// A weekly slot given as a start and a length. Unlike an end [TimeOfDay],
+  /// this can run exactly to midnight (`end_minute` 1440), which the backend
+  /// accepts and a time of day cannot express.
+  FixedCommitmentCreateRequest.weeklyFor({
+    required this.title,
+    required int dartWeekday,
+    required TimeOfDay start,
+    required int durationMinutes,
+  })  : recurrence = CommitmentRecurrence.weekly,
+        weekday = FixedCommitmentDto.fromDartWeekday(dartWeekday),
+        specificDate = null,
+        startMinute = start.hour * 60 + start.minute,
+        endMinute = start.hour * 60 + start.minute + durationMinutes;
+
+  /// A block for one day only: `end_minute` may be 1440 (midnight).
+  FixedCommitmentCreateRequest.oneTime({
+    required this.title,
+    required DateTime date,
+    required this.startMinute,
+    required this.endMinute,
+  })  : recurrence = CommitmentRecurrence.oneTime,
+        weekday = null,
+        specificDate = DateTime(date.year, date.month, date.day);
 
   final String title;
   final CommitmentRecurrence recurrence;

@@ -1,0 +1,117 @@
+# Production stack for the AWS box (t3.small: 2 vCPU, 2 GB RAM + 2 GB swap).
+#
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+#
+# Differs from the dev docker-compose.yml:
+# - Only Caddy is published (80/443). Postgres, Redis and the API are reachable
+#   only inside the Docker network; the dev file publishes 5432/6379/8000.
+# - The Postgres password comes from .env.prod, not a default.
+# - Debug features are off (AURA_DEBUG=0, no local logins).
+# - Memory limits sized for 2 GB; one Celery worker process instead of one per CPU.
+# - Everything restarts on failure and on reboot.
+name: aura
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql+asyncpg://aura_user:${POSTGRES_PASSWORD}@db:5432/aura_db
+  REDIS_URL: redis://redis:6379/0
+  FIREBASE_CREDENTIALS_PATH: /app/secrets/firebase-service-account.json
+  VOICE_LLM_BASE_URL: ${VOICE_LLM_BASE_URL:-}
+  VOICE_LLM_API_KEY: ${VOICE_LLM_API_KEY:-}
+  VOICE_LLM_MODEL: ${VOICE_LLM_MODEL:-}
+  VOICE_LLM_BACKUP_BASE_URL: ${VOICE_LLM_BACKUP_BASE_URL:-}
+  VOICE_LLM_BACKUP_API_KEY: ${VOICE_LLM_BACKUP_API_KEY:-}
+  VOICE_LLM_BACKUP_MODEL: ${VOICE_LLM_BACKUP_MODEL:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_STT_MODELS: ${GEMINI_STT_MODELS:-gemini-flash-lite-latest,gemini-3.8-flash,gemini-flash-latest}
+  PERSONAL_ENERGY: ${PERSONAL_ENERGY:-1}
+  RL_WEIGHT: ${RL_WEIGHT:-0.35}
+  HOUR_PRIOR_STD: ${HOUR_PRIOR_STD:-0.6}
+  AURA_DEBUG: "0"
+  AURA_LOCAL_AUTH: ""
+
+x-app: &app
+  build: ..
+  image: aura-api:prod
+  restart: unless-stopped
+  environment: *app-env
+  volumes:
+    - ../ml/artifacts:/app/ml/artifacts
+    - ../secrets:/app/secrets:ro
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aura_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}
+      POSTGRES_DB: aura_db
+    command: postgres -c shared_buffers=64MB -c max_connections=40
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aura_user -d aura_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 256m
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 96m
+
+  api:
+    <<: *app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    mem_limit: 700m
+
+  worker:
+    <<: *app
+    command: celery -A workers.celery_app worker --loglevel=info --concurrency=1
+    mem_limit: 600m
+
+  beat:
+    <<: *app
+    # The schedule file lives in /tmp: the app directory is the image's, and
+    # a beat restart simply re-reads the schedule from code.
+    command: celery -A workers.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    mem_limit: 128m
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env.prod}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/site:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    mem_limit: 96m
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

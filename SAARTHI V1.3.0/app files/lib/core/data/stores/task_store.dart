@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../api/api_client.dart';
+import '../../api/dto/task_event_dto.dart';
 import '../../api/dto/task_dto.dart';
 import '../repositories/task_repository.dart';
 
@@ -37,15 +38,34 @@ class TaskStore extends ChangeNotifier {
   /// These need somewhere to live in the UI: a task exists the moment it is
   /// created but has no slot until "Plan my day" runs, and since the user no
   /// longer picks a day, it would otherwise be invisible.
-  List<TaskDto> get unplanned => _tasks
-      .where((t) => t.status == TaskStatus.draft || t.status == TaskStatus.postponed)
-      .toList();
+  List<TaskDto> get unplanned => _tasks.where((t) => t.needsPlanning).toList();
 
   List<TaskDto> get active =>
       _tasks.where((t) => !t.status.isResolved).toList();
 
   List<TaskDto> get completed =>
       _tasks.where((t) => t.status == TaskStatus.completed).toList();
+
+  /// How many finished tasks actually have a measured duration to compare
+  /// against their estimate.
+  ///
+  /// This mirrors the filter in the backend's `build_behavior_profile`, which
+  /// averages `actual_duration - estimated_duration` over completed tasks whose
+  /// actual duration is set. The profile reports that average but never the
+  /// size of the set it came from — and the average is seeded at `0.0`, so a
+  /// user who ticks tasks off without ever pressing Start gets a confident
+  /// "0 minutes out" from an empty list. Counting the same set here is what
+  /// lets the Insights page tell "accurate" from "nothing measured".
+  ///
+  /// Keep in step with `services/analytics_service.py` if that filter changes.
+  int get timedCompletedCount => _tasks
+      .where(
+        (t) =>
+            t.status == TaskStatus.completed &&
+            (t.actualDuration ?? 0) > 0 &&
+            t.estimatedDuration > 0,
+      )
+      .length;
 
   TaskDto? byId(String id) {
     for (final t in _tasks) {
@@ -71,19 +91,28 @@ class TaskStore extends ChangeNotifier {
 
   /// Create a task. Returns it on success, or null when the call failed —
   /// in which case [error] holds a message worth showing.
+  /// Null on failure, with [error] set — or, when the chosen time was taken,
+  /// with [lastConflict] set instead so the caller can offer alternatives.
   Future<TaskDto?> create(TaskCreateRequest request) async {
     _error = null;
+    lastConflict = null;
     try {
       final created = await _repo.createTask(request);
       _tasks = [created, ..._tasks];
       notifyListeners();
       return created;
+    } on MoveConflict catch (e) {
+      lastConflict = e;
+      return null;
     } catch (e) {
       _error = _describe(e);
       notifyListeners();
       return null;
     }
   }
+
+  /// Set by [create] when a "do it at" time clashed with something.
+  MoveConflict? lastConflict;
 
   /// Mark a task done.
   ///
@@ -107,6 +136,62 @@ class TaskStore extends ChangeNotifier {
   Future<bool> skip(String id) => _mutate(() => _repo.skipTask(id));
 
   Future<bool> postpone(String id) => _mutate(() => _repo.postponeTask(id));
+
+  /// "Let Saarthi handle it" — see [TaskRepository.rescheduleWithReason].
+  /// The task comes back as a draft, so the caller should plan it again.
+  Future<bool> rescheduleWithReason(String id, RescheduleReason reason) =>
+      _mutate(() async => (await _repo.rescheduleWithReason(id, reason)).task);
+
+  /// A new deadline; the task goes back to the planner (see
+  /// [TaskRepository.rescheduleDeadline]).
+  Future<bool> rescheduleDeadline(String id, DateTime deadline) =>
+      _mutate(() async => (await _repo.rescheduleDeadline(id, deadline)).task);
+
+  /// Some of it is done; [remainingMinutes] is what's left. See
+  /// [TaskRepository.markPartlyDone].
+  Future<bool> markPartlyDone(String id, int remainingMinutes) {
+    final current = byId(id)?.status ?? TaskStatus.inProgress;
+    return _mutate(
+      () => _repo.markPartlyDone(
+        id,
+        current: current,
+        remainingMinutes: remainingMinutes,
+      ),
+    );
+  }
+
+  /// Pins the task at [start]. Throws [MoveConflict] (not caught here, so the
+  /// caller can offer another time) when the slot is taken.
+  Future<void> moveTo(String id, DateTime start) async {
+    _error = null;
+    final updated = (await _repo.moveTo(id, start)).task;
+    _tasks = _tasks.map((t) => t.id == updated.id ? updated : t).toList();
+    notifyListeners();
+  }
+
+  /// Drops the task. Returns the server's question when it needs an answer
+  /// first ("added by mistake?"), null when done. A mistaken task is deleted
+  /// by the server, so the list is reloaded rather than patched.
+  Future<String?> abandon(String id, {bool? mistaken}) async {
+    _error = null;
+    try {
+      final result = await _repo.abandon(id, mistaken: mistaken);
+      if (result.question != null) return result.question;
+      await load();
+      return null;
+    } catch (e) {
+      _error = _describe(e);
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  /// Fetch one task's history.
+  ///
+  /// Returned rather than held on the store: history is read in a sheet, for
+  /// one task at a time, and caching it would mean invalidating it on every
+  /// transition for no benefit.
+  Future<List<TaskEventDto>> history(String id) => _repo.getHistory(id);
 
   Future<bool> update(String id, TaskUpdateRequest request) =>
       _mutate(() => _repo.updateTask(id, request));
@@ -167,7 +252,9 @@ class TaskStore extends ChangeNotifier {
       if (e.isServerMisconfigured) {
         return 'The server is not fully configured yet.';
       }
-      if (e.isUnauthorized) return 'Your session expired. Please sign in again.';
+      if (e.isUnauthorized) {
+        return 'Your session expired. Please sign in again.';
+      }
       return e.message;
     }
     return 'Something went wrong: $e';

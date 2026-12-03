@@ -1,31 +1,19 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/api/dto/slot_dto.dart';
 import '../../../core/api/dto/task_dto.dart';
+import '../../../shared/theme/typography.dart';
+import '../../../shared/theme/accents.dart';
 import '../../../shared/theme/category_palette.dart';
+import '../../../shared/widgets/glass_panel.dart' show kPanelRadius;
+import '../../../shared/widgets/live_beam.dart';
+import '../../../shared/widgets/surface_panel.dart';
+
 // Flip-clock style is on hold for revisiting later; see FlipClock widget.
 // import '../../../shared/widgets/flip_clock.dart';
-
-/// Opacity of the frosted panels.
-///
-/// Raised from the original 0.55. The backdrop behind this page is not a fixed
-/// colour — `FluidMorphBackground` sweeps bands from `#D3E6FA` down to
-/// `#5D9BDE` — and white at 55% over that deepest band settles near `#B6D2F0`.
-/// The small muted labels then sat at roughly 2:1 against their own card, under
-/// half the 4.5:1 WCAG floor for text this size, and went nearly invisible
-/// whenever a dark band drifted under a card. At 0.78 the panels still read as
-/// glass while the labels clear the floor against every band the sweep passes
-/// through.
-const double _panelOpacity = 0.78;
-
-/// Corner radius shared by every panel on this page, so the stat row, the
-/// progress card and the hints all sit on one grid.
-const double _panelRadius = 20.0;
 
 /// The home/overview page shown alongside the Timeline: a live clock as the
 /// hero element, plus a quick read on today's work.
@@ -40,7 +28,11 @@ class DashboardPage extends StatefulWidget {
     required this.tasks,
     required this.unplannedCount,
     this.isLoading = false,
+    this.attention,
   });
+
+  /// "Needs attention", under the clock: the first thing to answer today.
+  final Widget? attention;
 
   /// Sessions placed on today. Empty when the timeline is showing another day,
   /// so the numbers never quietly describe a day the user only browsed to.
@@ -86,10 +78,11 @@ class _DashboardPageState extends State<DashboardPage> {
   /// session is not something the user still has to do, and offering it as the
   /// next thing would send them back to work they already closed out.
   _Highlight? _highlight(Map<String, TaskStatus> statusById) {
-    final pending = widget.todaySlots
-        .where((s) => statusById[s.taskId] != TaskStatus.completed)
-        .toList()
-      ..sort((a, b) => a.start.compareTo(b.start));
+    final pending =
+        widget.todaySlots
+            .where((s) => statusById[s.taskId] != TaskStatus.completed)
+            .toList()
+          ..sort((a, b) => a.start.compareTo(b.start));
 
     for (final slot in pending) {
       // Sorted by start, so the first slot straddling `now` is the live one and
@@ -120,13 +113,16 @@ class _DashboardPageState extends State<DashboardPage> {
         .where((id) => statusById[id] == TaskStatus.completed)
         .length;
 
-    final minutesPlanned = widget.todaySlots
-        .fold<int>(0, (sum, s) => sum + s.durationMinutes);
+    final minutesPlanned = widget.todaySlots.fold<int>(
+      0,
+      (sum, s) => sum + s.durationMinutes,
+    );
 
     final highlight = _highlight(statusById);
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
+      // The bottom clears Enzo and the stacked ⋯/✨ buttons in the corners.
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 160),
       child: Column(
         children: [
           Text(
@@ -144,71 +140,52 @@ class _DashboardPageState extends State<DashboardPage> {
           //   minuteText: DateFormat('mm').format(_now),
           //   periodText: DateFormat('a').format(_now).toUpperCase(),
           // ),
-          RichText(
-            text: TextSpan(
-              children: [
-                TextSpan(
-                  text: DateFormat('h:mm').format(_now),
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 64,
-                    fontWeight: FontWeight.w800,
-                    height: 1.0,
-                    letterSpacing: -1.5,
-                    color: theme.colorScheme.onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+          // 84 since 1 Dec (was 64). Scales down rather than wrap on a narrow
+          // phone or at a large text size.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: RichText(
+              text: TextSpan(
+                children: [
+                  TextSpan(
+                    text: DateFormat('h:mm').format(_now),
+                    style: AppType.clock(
+                      size: 84,
+                      height: 1.0,
+                      color: theme.colorScheme.onSurface,
+                    ),
                   ),
-                ),
-                TextSpan(
-                  text: ' ${DateFormat('a').format(_now)}',
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.5,
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                  TextSpan(
+                    text: ' ${DateFormat('a').format(_now)}',
+                    style: AppType.hero(
+                      size: 28,
+                      weight: FontWeight.w500,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 36),
-          Row(
-            children: [
-              Expanded(
-                child: _StatCard(
-                  label: 'Tasks today',
-                  value: '$total',
-                  icon: Icons.checklist_rounded,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _StatCard(
-                  label: 'Completed',
-                  value: '$completed',
-                  icon: Icons.check_circle_outline,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _StatCard(
-                  // Deliberately one fixed word. The label used to flip between
-                  // "Planned" and "Planned time" with the value, which made the
-                  // three cards jitter out of alignment as the day filled up.
-                  label: 'Planned',
-                  value: _durationLabel(minutesPlanned),
-                  icon: Icons.timelapse_outlined,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          _ProgressCard(total: total, completed: completed),
-          const SizedBox(height: 14),
-          // Always one card in this position, whatever the day looks like. The
-          // page used to simply end here on a quiet day, leaving roughly a
-          // third of the screen blank under the progress bar and giving the
-          // impression the dashboard had failed to load rather than that there
-          // was genuinely nothing on.
+          if (widget.attention != null) ...[
+            const SizedBox(height: 24),
+            widget.attention!,
+            const SizedBox(height: 12),
+          ] else
+            const SizedBox(height: 32),
+          // Only on a day with sessions. An empty day used to show three zero
+          // tiles, an empty ring and "Nothing scheduled today": the same
+          // nothing, three times. The day-state card below says it once.
+          if (total > 0) ...[
+            _TodayCard(
+              total: total,
+              completed: completed,
+              minutesPlanned: minutesPlanned,
+            ),
+            const SizedBox(height: 12),
+          ],
+          // Always one card in this position, whatever the day looks like, so
+          // a quiet day never reads as a page that failed to load.
           if (highlight != null)
             _UpNextCard(highlight: highlight, now: _now)
           else
@@ -219,7 +196,7 @@ class _DashboardPageState extends State<DashboardPage> {
           // Only alongside a live session: the empty-day card already carries
           // the unplanned count, and showing both would state it twice.
           if (highlight != null && widget.unplannedCount > 0) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             _UnplannedHint(count: widget.unplannedCount),
           ],
         ],
@@ -233,8 +210,16 @@ String _durationLabel(int minutes) {
   if (minutes < 60) return '${minutes}m';
   final h = minutes ~/ 60;
   final m = minutes % 60;
-  return m == 0 ? '${h}h' : '${h}h${m}m';
+  return m == 0 ? '${h}h' : '${h}h ${m}m';
 }
+
+const _tabular = [FontFeature.tabularFigures()];
+
+/// A card's own title, as on Insights.
+TextStyle? _cardTitle(ThemeData theme) => theme.textTheme.titleMedium?.copyWith(
+  fontSize: AppSize.body,
+  fontWeight: FontWeight.w600,
+);
 
 /// A slot plus the framing it earned — running now, or still ahead.
 ///
@@ -248,60 +233,96 @@ class _Highlight {
   final bool isNow;
 }
 
-/// The frosted panel every block on this page is built from.
+/// The day in one card: how much is done, as a lead figure over a true-ratio
+/// bar, with the planned time and what's left under it. Built like Insights'
+/// Finishing card, so the two pages read as one app.
 ///
-/// Extracted because the `ClipRRect` + `BackdropFilter` + translucent
-/// `Container` stack was repeated verbatim in each card, which is how the
-/// opacity drifted out of step with the background in the first place. One
-/// definition means the contrast of the whole page moves on a single knob.
-class _GlassPanel extends StatelessWidget {
-  const _GlassPanel({
-    required this.child,
-    required this.padding,
-    this.borderColor,
+/// Replaces three icon tiles (Tasks today / Completed / Planned) and a
+/// progress ring that repeated the same two numbers as a percentage.
+class _TodayCard extends StatelessWidget {
+  const _TodayCard({
+    required this.total,
+    required this.completed,
+    required this.minutesPlanned,
   });
 
-  final Widget child;
-  final EdgeInsets padding;
-
-  /// Overrides the default hairline, for panels that want to carry an accent.
-  final Color? borderColor;
+  final int total;
+  final int completed;
+  final int minutesPlanned;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(_panelRadius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Container(
-          width: double.infinity,
-          padding: padding,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface.withValues(alpha: _panelOpacity),
-            borderRadius: BorderRadius.circular(_panelRadius),
-            border: Border.all(
-              color: borderColor ??
-                  theme.colorScheme.onSurface.withValues(alpha: 0.12),
+    final scheme = theme.colorScheme;
+    final ratio = total == 0 ? 0.0 : completed / total;
+    final left = total - completed;
+    return SurfacePanel(
+      key: const ValueKey('today-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Today', style: _cardTitle(theme)),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '$completed of $total',
+                key: const ValueKey('today-figure'),
+                style: AppType.hero(
+                  size: 30,
+                  color: scheme.onSurface,
+                  features: _tabular,
+                ).copyWith(height: 1),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Text(
+                    total == 1 ? 'task done' : 'tasks done',
+                    style: mutedStyle(theme),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // Animated toward the new value: finishing a task is the one event
+          // on this page worth marking.
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: ratio),
+            duration: const Duration(milliseconds: 600),
+            curve: Curves.easeOutCubic,
+            builder: (context, v, _) => ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: v,
+                minHeight: 10,
+                backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
+                valueColor: AlwaysStoppedAnimation(scheme.primary),
+              ),
             ),
           ),
-          child: child,
-        ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Text(
+                '${_durationLabel(minutesPlanned)} planned',
+                style: mutedStyle(theme, size: 12),
+              ),
+              const Spacer(),
+              Text(
+                left == 0 ? 'All done' : '$left to go',
+                style: mutedStyle(theme, size: 12),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
-
-/// The muted caption style used under every stat.
-///
-/// Not `labelSmall` from the theme: that resolves to `#8E8E93`, a grey chosen
-/// against an opaque `#F2F2F7` scaffold. On a translucent card floating over
-/// the blue sweep it washes out, so these labels key off `onSurface` and stay
-/// legible whichever band is passing beneath.
-TextStyle? _captionStyle(ThemeData theme) =>
-    theme.textTheme.labelSmall?.copyWith(
-      color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
-    );
 
 /// Nudge toward planning, shown only when tasks are sitting without a slot.
 ///
@@ -316,13 +337,12 @@ class _UnplannedHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return _GlassPanel(
-      padding: const EdgeInsets.all(18),
-      borderColor: theme.colorScheme.primary.withValues(alpha: 0.25),
+    return SurfacePanel(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       child: Row(
         children: [
-          Icon(Icons.auto_awesome, size: 20, color: theme.colorScheme.primary),
-          const SizedBox(width: 12),
+          Icon(Icons.auto_awesome, size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               count == 1
@@ -337,10 +357,9 @@ class _UnplannedHint extends StatelessWidget {
   }
 }
 
-/// What the user should have in hand right now, filling the stretch of dead
-/// space that used to sit between the progress bar and the bottom of the page.
+/// What the user should have in hand right now.
 ///
-/// The counters answer "how much is there"; they never answer "what next",
+/// The Today card answers "how much is there"; this answers "what next",
 /// which on a scheduling app is the question the home screen exists to settle.
 class _UpNextCard extends StatelessWidget {
   const _UpNextCard({required this.highlight, required this.now});
@@ -354,71 +373,83 @@ class _UpNextCard extends StatelessWidget {
     final slot = highlight.slot;
     final accent = CategoryPalette.of(context, slot.category);
 
-    // A live session gets the category accent on its border so it reads as the
-    // active thing on the page; an upcoming one keeps the neutral hairline and
-    // stays visually quieter than the work actually in progress.
-    return _GlassPanel(
-      padding: const EdgeInsets.all(18),
-      borderColor: highlight.isNow ? accent.withValues(alpha: 0.55) : null,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              CategoryPalette.iconOf(slot.category),
-              size: 22,
-              color: accent,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  highlight.isNow ? 'HAPPENING NOW' : 'UP NEXT',
-                  style: _captionStyle(theme)?.copyWith(
-                    color: accent,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
+    // The category colour runs down the left edge, as on the timeline's
+    // cards. A live session also carries it on its border, with the beam
+    // running along that edge ending in Enzo's orange; an upcoming one keeps
+    // the faint edge and stays quieter than work actually in progress.
+    return LiveBeam(
+      radius: kPanelRadius,
+      active: highlight.isNow,
+      colorFrom: kNowAccent,
+      colorTo: accent,
+      child: SurfacePanel(
+        padding: const EdgeInsets.fromLTRB(16, 16, 18, 16),
+        borderColor: highlight.isNow ? accent.withValues(alpha: 0.55) : null,
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                width: 4,
+                decoration: BoxDecoration(
+                  color: accent,
+                  borderRadius: BorderRadius.circular(2),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  slot.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      highlight.isNow ? 'Happening now' : 'Up next',
+                      style: mutedStyle(
+                        theme,
+                        size: AppSize.footnote,
+                      )?.copyWith(fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      slot.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.cardTitle(
+                        size: AppSize.title,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${DateFormat('h:mm').format(slot.start)} – '
+                      '${DateFormat('h:mm a').format(slot.end)}'
+                      '  ·  ${_durationLabel(slot.durationMinutes)}',
+                      style: mutedStyle(theme),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${DateFormat('h:mm').format(slot.start)} – '
-                  '${DateFormat('h:mm a').format(slot.end)}'
-                  '  ·  ${_durationLabel(slot.durationMinutes)}',
-                  style: _captionStyle(theme),
+              ),
+              // Only a running session has a meaningful countdown; for a future
+              // one the start time already says everything.
+              if (highlight.isNow) ...[
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      _remainingLabel(slot.end.difference(now)),
+                      style: AppType.hero(
+                        size: AppSize.headline,
+                        color: theme.colorScheme.onSurface,
+                        features: _tabular,
+                      ),
+                    ),
+                    Text('left', style: mutedStyle(theme, size: 12)),
+                  ],
                 ),
               ],
-            ),
+            ],
           ),
-          // Only a running session has a meaningful countdown; for a future one
-          // the start time above already says everything.
-          if (highlight.isNow)
-            Text(
-              _remainingLabel(slot.end.difference(now)),
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: accent,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
@@ -452,15 +483,9 @@ class _DayStateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    final String headline;
-    final IconData icon;
-    if (hasSlots) {
-      headline = "Today's work is done";
-      icon = Icons.task_alt_rounded;
-    } else {
-      headline = 'Nothing scheduled today';
-      icon = Icons.event_available_outlined;
-    }
+    final headline = hasSlots
+        ? "Today's work is done"
+        : 'Nothing scheduled today';
 
     final String detail;
     if (unplannedCount > 0) {
@@ -473,185 +498,21 @@ class _DayStateCard extends StatelessWidget {
       detail = 'Add a task and the scheduler will place it for you.';
     }
 
-    return _GlassPanel(
-      padding: const EdgeInsets.all(18),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, size: 22, color: theme.colorScheme.primary),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  headline,
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(detail, style: _captionStyle(theme)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatCard extends StatelessWidget {
-  const _StatCard({required this.label, required this.value, required this.icon});
-
-  final String label;
-  final String value;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return _GlassPanel(
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
+    return SurfacePanel(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Small and dimmed: the number is the point of the card, and a
-          // full-strength 26px blue glyph was pulling the eye off it.
-          Icon(
-            icon,
-            color: theme.colorScheme.primary.withValues(alpha: 0.75),
-            size: 18,
-          ),
-          const SizedBox(height: 10),
           Text(
-            value,
-            maxLines: 1,
-            style: theme.textTheme.headlineMedium?.copyWith(
-              fontWeight: FontWeight.w800,
+            headline,
+            style: AppType.cardTitle(
+              size: AppSize.title,
+              color: theme.colorScheme.onSurface,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: _captionStyle(theme),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-          ),
+          const SizedBox(height: 6),
+          Text(detail, style: mutedStyle(theme, size: AppSize.body)),
         ],
       ),
-    );
-  }
-}
-
-class _ProgressCard extends StatelessWidget {
-  const _ProgressCard({required this.total, required this.completed});
-
-  final int total;
-  final int completed;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final fraction = total == 0 ? 0.0 : completed / total;
-
-    return _GlassPanel(
-      padding: const EdgeInsets.all(18),
-      child: Row(
-        children: [
-          _ProgressRing(fraction: fraction, hasWork: total > 0),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Today's progress",
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                // The raw counts, which the old bar never showed. A ring gives
-                // the shape of the day at a glance but hides the numbers
-                // behind a percentage, and "3 of 8" is the thing a person
-                // actually repeats to themselves.
-                Text(
-                  total == 0
-                      ? 'Nothing scheduled yet'
-                      : '$completed of $total done',
-                  style: _captionStyle(theme),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The dial itself.
-///
-/// Animated toward `fraction` rather than snapped to it: finishing a task is
-/// the one event this page exists to acknowledge, and letting the ring sweep
-/// up to its new value marks the moment without needing any other affordance.
-class _ProgressRing extends StatelessWidget {
-  const _ProgressRing({required this.fraction, required this.hasWork});
-
-  final double fraction;
-
-  /// Whether anything is scheduled at all. An empty day is not 0% done — there
-  /// is simply nothing to be done — so it shows a dash instead of a zero that
-  /// would read as failure.
-  final bool hasWork;
-
-  static const double _diameter = 84;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: fraction),
-      duration: const Duration(milliseconds: 650),
-      curve: Curves.easeOutCubic,
-      builder: (context, value, _) {
-        return SizedBox(
-          width: _diameter,
-          height: _diameter,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              SizedBox.expand(
-                child: CircularProgressIndicator(
-                  value: value,
-                  strokeWidth: 9,
-                  // Rounded ends so a part-finished day reads as a drawn arc
-                  // rather than a slice cut out of a donut.
-                  strokeCap: StrokeCap.round,
-                  backgroundColor:
-                      theme.colorScheme.onSurface.withValues(alpha: 0.12),
-                  valueColor:
-                      AlwaysStoppedAnimation(theme.colorScheme.primary),
-                ),
-              ),
-              Text(
-                hasWork ? '${(value * 100).round()}%' : '\u2014',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: hasWork
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

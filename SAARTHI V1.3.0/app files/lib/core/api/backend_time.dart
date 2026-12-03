@@ -50,6 +50,22 @@ DateTime parseBackendTime(String iso) {
   );
 }
 
+/// The current moment as an IST wall clock — the same form [parseBackendTime]
+/// returns, so it compares directly against slot and deadline times whatever
+/// timezone the device is set to.
+DateTime istNow() {
+  final ist = DateTime.now().toUtc().add(istOffset);
+  return DateTime(
+    ist.year,
+    ist.month,
+    ist.day,
+    ist.hour,
+    ist.minute,
+    ist.second,
+    ist.millisecond,
+  );
+}
+
 /// Nullable convenience for optional fields such as `deadline` and `started_at`.
 DateTime? parseBackendTimeOrNull(String? iso) {
   if (iso == null || iso.isEmpty) return null;

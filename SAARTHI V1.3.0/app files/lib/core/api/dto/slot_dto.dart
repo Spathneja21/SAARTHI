@@ -20,7 +20,14 @@ class ScheduledSlotDto {
     required this.status,
     required this.estimatedDuration,
     this.deadline,
+    this.behavioralScore,
+    this.completionProbability,
+    this.procrastinationRisk,
   });
+
+  /// At or above this, a session is flagged as likely to be put off. Matches
+  /// the backend's own "high risk" cut-off in `/ml/predict/procrastination`.
+  static const double highRiskThreshold = 0.6;
 
   final String slotId;
   final String taskId;
@@ -38,7 +45,26 @@ class ScheduledSlotDto {
   final int estimatedDuration;
   final DateTime? deadline;
 
+  /// The planner's 0-100 fit for this placement: energy match, deadline
+  /// urgency and the ML predictions. Null for hand-booked slots and for
+  /// sessions planned before the backend stored it.
+  final double? behavioralScore;
+
+  /// 0-1 chance the task gets done in this slot, from the app-trained model.
+  /// Null until that model exists — the backend then has only a placeholder,
+  /// which is not worth showing as a prediction.
+  final double? completionProbability;
+
+  /// 0-1 chance the task gets put off. A count-based estimate until the
+  /// app-trained model exists, so it is set for every AI-placed session.
+  final double? procrastinationRisk;
+
   bool get isAiPlaced => createdBy == 'ai';
+
+  /// Whether the planner left any reasoning for this placement.
+  bool get hasPlacementInsight => behavioralScore != null;
+
+  bool get isHighRisk => (procrastinationRisk ?? 0) >= highRiskThreshold;
 
   int get durationMinutes => end.difference(start).inMinutes;
 
@@ -59,6 +85,9 @@ class ScheduledSlotDto {
       status: TaskStatus.fromWire(json['status'] as String),
       estimatedDuration: json['estimated_duration'] as int? ?? 0,
       deadline: parseBackendTimeOrNull(json['deadline'] as String?),
+      behavioralScore: (json['behavioral_score'] as num?)?.toDouble(),
+      completionProbability: (json['completion_prob'] as num?)?.toDouble(),
+      procrastinationRisk: (json['procrastination_risk'] as num?)?.toDouble(),
     );
   }
 }
@@ -143,8 +172,9 @@ class CpsatAssignmentDto {
   /// 0-100 blend of energy match, urgency and the ML predictions.
   final double behavioralScore;
 
-  /// 0-1 from the XGBoost model. Flat 0.5 until the model has been trained on
-  /// at least ten resolved tasks, so early values are not meaningful.
+  /// 0-1 from the XGBoost model. A flat 0.5 placeholder until the app has
+  /// trained its own model (see `GET /ml/status`), so early values are not
+  /// meaningful.
   final double completionProbability;
 
   /// 0-1 from LightGBM, with a heuristic fallback before training.
@@ -189,7 +219,26 @@ class CpsatResultDto {
   final String solveStatus;
   final double solveTimeMs;
 
-  bool get solved => solveStatus == 'OPTIMAL' || solveStatus == 'FEASIBLE';
+  /// The planner runs in passes (deadline tasks first, then the rest) and
+  /// joins their statuses, e.g. "FEASIBLE + OPTIMAL". Solved when every pass
+  /// found a plan.
+  bool get solved {
+    final parts = solveStatus.split('+').map((p) => p.trim());
+    return parts.isNotEmpty &&
+        parts.every((p) => p == 'OPTIMAL' || p == 'FEASIBLE');
+  }
+
+  /// The planner's per-task warnings ("'Essay': will finish past its
+  /// deadline."), without its generic status lines.
+  List<String> get taskWarnings => warnings
+      .where((w) => w.startsWith("'"))
+      .map(
+        (w) => w.replaceFirstMapped(
+          RegExp(r"^'([^']*)': "),
+          (m) => '${m[1]}: ',
+        ),
+      )
+      .toList();
   bool get hadNothingToDo => solveStatus == 'SKIPPED';
 
   factory CpsatResultDto.fromJson(Map<String, dynamic> json) => CpsatResultDto(
@@ -204,5 +253,37 @@ class CpsatResultDto {
             .toList(),
         solveStatus: json['solve_status'] as String? ?? 'UNKNOWN',
         solveTimeMs: (json['solve_time_ms'] as num?)?.toDouble() ?? 0,
+      );
+}
+
+
+/// One of `GET /schedule/suggest/{task}`'s picks.
+class SlotSuggestionDto {
+  const SlotSuggestionDto({
+    required this.start,
+    required this.end,
+    required this.score,
+    required this.energyLevel,
+    required this.reasoning,
+  });
+
+  /// IST wall clocks.
+  final DateTime start;
+  final DateTime end;
+
+  /// 0-100.
+  final double score;
+
+  /// peak / high / medium / low, from the default energy curve.
+  final String energyLevel;
+  final String reasoning;
+
+  factory SlotSuggestionDto.fromJson(Map<String, dynamic> json) =>
+      SlotSuggestionDto(
+        start: parseBackendTime(json['slot_start'] as String),
+        end: parseBackendTime(json['slot_end'] as String),
+        score: (json['score'] as num?)?.toDouble() ?? 0,
+        energyLevel: json['energy_level'] as String? ?? 'medium',
+        reasoning: json['reasoning'] as String? ?? '',
       );
 }

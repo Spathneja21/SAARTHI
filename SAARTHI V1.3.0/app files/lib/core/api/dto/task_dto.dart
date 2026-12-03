@@ -19,9 +19,9 @@ enum TaskCategory {
   final String label;
 
   static TaskCategory fromWire(String value) => TaskCategory.values.firstWhere(
-        (e) => e.wire == value,
-        orElse: () => TaskCategory.deepWork,
-      );
+    (e) => e.wire == value,
+    orElse: () => TaskCategory.deepWork,
+  );
 }
 
 /// The backend's `EnergyLevel`.
@@ -41,9 +41,9 @@ enum EnergyLevel {
   final String label;
 
   static EnergyLevel fromWire(String value) => EnergyLevel.values.firstWhere(
-        (e) => e.wire == value,
-        orElse: () => EnergyLevel.medium,
-      );
+    (e) => e.wire == value,
+    orElse: () => EnergyLevel.medium,
+  );
 }
 
 /// The backend's `TaskStatus` state machine.
@@ -68,9 +68,9 @@ enum TaskStatus {
   final String label;
 
   static TaskStatus fromWire(String value) => TaskStatus.values.firstWhere(
-        (e) => e.wire == value,
-        orElse: () => TaskStatus.draft,
-      );
+    (e) => e.wire == value,
+    orElse: () => TaskStatus.draft,
+  );
 
   /// Terminal: the server allows no transitions out of `completed`, so the UI
   /// must not offer an "un-complete" action.
@@ -81,6 +81,46 @@ enum TaskStatus {
       this == TaskStatus.abandoned ||
       this == TaskStatus.skipped ||
       this == TaskStatus.partiallyDone;
+
+  /// Statuses "Plan my day" will place. Must match the status filter in the
+  /// backend's `cpsat_bridge.run_cpsat_schedule`.
+  bool get isPlannable =>
+      this == TaskStatus.draft ||
+      this == TaskStatus.scheduled ||
+      this == TaskStatus.postponed ||
+      this == TaskStatus.partiallyDone;
+}
+
+/// Priority as the app shows it. The backend stores 1–10 and the planner
+/// never reads it (only the learning models do), but three scales reach it:
+/// chat saves low/medium/high as 2/5/8 (`agent/executor.PRIORITY`), voice
+/// parses them as 2/3/5 on the app's old 1–5 slider (`voice/resolver.py`),
+/// and that slider saved 1–5. The app now saves chat's 2/5/8 and reads any
+/// stored number by range, so all three land on the same three words.
+enum PriorityLevel {
+  low(2, 'Low'),
+  medium(5, 'Medium'),
+  high(8, 'High');
+
+  const PriorityLevel(this.value, this.label);
+
+  /// What is saved (the backend's 1–10 scale).
+  final int value;
+  final String label;
+
+  /// Any stored priority: 1–3 low, 4–6 medium, 7–10 high.
+  static PriorityLevel fromStored(int p) => p <= 3
+      ? low
+      : p <= 6
+      ? medium
+      : high;
+
+  /// A voice parse's 1–5 value (low 2, medium 3, high 5).
+  static PriorityLevel fromVoice(int p) => p <= 2
+      ? low
+      : p >= 4
+      ? high
+      : medium;
 }
 
 /// Mirrors the backend's `TaskRead` schema exactly.
@@ -103,6 +143,7 @@ class TaskDto {
     required this.updatedAt,
     this.startedAt,
     this.completedAt,
+    this.hasActiveSlot,
   });
 
   /// Server-assigned UUID. Never mint this client-side.
@@ -134,7 +175,24 @@ class TaskDto {
   final DateTime? startedAt;
   final DateTime? completedAt;
 
+  /// Whether the task currently has a block on the calendar. Null from a
+  /// backend too old to send it.
+  final bool? hasActiveSlot;
+
   bool get isDone => status == TaskStatus.completed;
+
+  /// A task "Plan my day" would place that has no block right now.
+  ///
+  /// Keyed on the slot, not the status: planning moves a task to `scheduled`,
+  /// but clearing the schedule removes its blocks and leaves it `scheduled`.
+  /// A status-only check dropped such tasks from the Unplanned list while the
+  /// planner went on placing them. Without the field (an older backend), fall
+  /// back to the status alone.
+  bool get needsPlanning =>
+      status.isPlannable &&
+      !(hasActiveSlot ??
+          (status == TaskStatus.scheduled ||
+              status == TaskStatus.partiallyDone));
 
   factory TaskDto.fromJson(Map<String, dynamic> json) {
     return TaskDto(
@@ -142,7 +200,9 @@ class TaskDto {
       title: json['title'] as String,
       description: json['description'] as String?,
       category: TaskCategory.fromWire(json['category'] as String),
-      energyRequirement: EnergyLevel.fromWire(json['energy_requirement'] as String),
+      energyRequirement: EnergyLevel.fromWire(
+        json['energy_requirement'] as String,
+      ),
       estimatedDuration: json['estimated_duration'] as int,
       actualDuration: json['actual_duration'] as int?,
       priority: json['priority'] as int,
@@ -155,6 +215,7 @@ class TaskDto {
       updatedAt: parseBackendTime(json['updated_at'] as String),
       startedAt: parseBackendTimeOrNull(json['started_at'] as String?),
       completedAt: parseBackendTimeOrNull(json['completed_at'] as String?),
+      hasActiveSlot: json['has_active_slot'] as bool?,
     );
   }
 }
@@ -169,6 +230,7 @@ class TaskCreateRequest {
     this.priority = 5,
     this.deadline,
     this.description,
+    this.fixedStart,
   });
 
   final String title;
@@ -179,22 +241,37 @@ class TaskCreateRequest {
   final DateTime? deadline;
   final String? description;
 
+  /// "Do it at this time" (IST wall clock). The server books it there and the
+  /// planner never moves it; a clash answers 409. Null = the planner picks.
+  final DateTime? fixedStart;
+
+  TaskCreateRequest withoutFixedStart() => TaskCreateRequest(
+    title: title,
+    category: category,
+    energyRequirement: energyRequirement,
+    estimatedDuration: estimatedDuration,
+    priority: priority,
+    deadline: deadline,
+    description: description,
+  );
+
   Map<String, dynamic> toJson() => {
-        'title': title,
-        'category': category.wire,
-        'energy_requirement': energyRequirement.wire,
-        'estimated_duration': estimatedDuration,
-        'priority': priority,
-        if (deadline != null) 'deadline': formatBackendTime(deadline!),
-        if (description != null) 'description': description,
-      };
+    'title': title,
+    'category': category.wire,
+    'energy_requirement': energyRequirement.wire,
+    'estimated_duration': estimatedDuration,
+    'priority': priority,
+    if (deadline != null) 'deadline': formatBackendTime(deadline!),
+    if (description != null) 'description': description,
+    if (fixedStart != null) 'fixed_start': formatBackendTime(fixedStart!),
+  };
 }
 
 /// Request body for `PATCH /tasks/{id}`.
 ///
 /// Only non-null fields are sent. The backend uses `exclude_unset`, so an
-/// omitted key leaves that column untouched — which also means a deadline
-/// cannot be *cleared* through this route, only changed.
+/// omitted key leaves that column untouched; [clearDeadline] sends the one
+/// explicit null the app needs.
 class TaskUpdateRequest {
   const TaskUpdateRequest({
     this.title,
@@ -204,6 +281,7 @@ class TaskUpdateRequest {
     this.priority,
     this.deadline,
     this.description,
+    this.clearDeadline = false,
   });
 
   final String? title;
@@ -214,15 +292,21 @@ class TaskUpdateRequest {
   final DateTime? deadline;
   final String? description;
 
+  /// Removes the deadline. Sent as an explicit null: the backend leaves an
+  /// absent key alone but writes a null that is sent (`exclude_unset`).
+  final bool clearDeadline;
+
   Map<String, dynamic> toJson() => {
-        if (title != null) 'title': title,
-        if (category != null) 'category': category!.wire,
-        if (energyRequirement != null) 'energy_requirement': energyRequirement!.wire,
-        if (estimatedDuration != null) 'estimated_duration': estimatedDuration,
-        if (priority != null) 'priority': priority,
-        if (deadline != null) 'deadline': formatBackendTime(deadline!),
-        if (description != null) 'description': description,
-      };
+    if (title != null) 'title': title,
+    if (category != null) 'category': category!.wire,
+    if (energyRequirement != null)
+      'energy_requirement': energyRequirement!.wire,
+    if (estimatedDuration != null) 'estimated_duration': estimatedDuration,
+    if (priority != null) 'priority': priority,
+    if (deadline != null) 'deadline': formatBackendTime(deadline!),
+    if (clearDeadline && deadline == null) 'deadline': null,
+    if (description != null) 'description': description,
+  };
 
   bool get isEmpty => toJson().isEmpty;
 }
