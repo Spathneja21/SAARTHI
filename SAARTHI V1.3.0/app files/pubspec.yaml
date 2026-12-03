@@ -111,6 +111,9 @@ flutter:
           weight: 600
         - asset: assets/fonts/BricolageGrotesque-Bold.ttf
           weight: 700
+        # Only for the SAARTHI wordmark (AppType.wordmark).
+        - asset: assets/fonts/BricolageGrotesque-ExtraBold.ttf
+          weight: 800
 
   # To add assets to your application, add an assets section, like this:
   # assets:

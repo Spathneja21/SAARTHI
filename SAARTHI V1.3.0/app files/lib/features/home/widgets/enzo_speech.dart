@@ -4,10 +4,27 @@ import 'package:flutter/material.dart';
 
 import '../../../shared/theme/palette.dart';
 
+/// A button in Enzo's bubble.
+class EnzoAction {
+  const EnzoAction(this.label, this.onPressed, {this.primary = false});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  /// The one to press: filled, rather than a text button.
+  final bool primary;
+}
+
 /// One thing Enzo says: a short confirmation ("Task completed."), and
-/// sometimes a button ("Undo", "Details").
+/// sometimes a button ("Undo", "Details"), or a few ("No", "Yes").
 class EnzoLine {
-  const EnzoLine(this.text, {this.actionLabel, this.onAction, this.duration});
+  const EnzoLine(
+    this.text, {
+    this.actionLabel,
+    this.onAction,
+    this.duration,
+    this.actions = const [],
+  });
 
   final String text;
   final String? actionLabel;
@@ -15,6 +32,9 @@ class EnzoLine {
 
   /// How long it stays; worked out from the length when null.
   final Duration? duration;
+
+  /// Buttons on a row of their own under the text, for a question.
+  final List<EnzoAction> actions;
 }
 
 /// Home's messages, said by Enzo from his corner instead of a bar at the
@@ -24,6 +44,10 @@ class EnzoSays extends ChangeNotifier {
   EnzoLine? _line;
   int _serial = 0;
   Timer? _timer;
+  bool _held = false;
+
+  /// True while a line from [hold] is showing.
+  bool get held => _held && _line != null;
 
   EnzoLine? get line => _line;
 
@@ -44,6 +68,7 @@ class EnzoSays extends ChangeNotifier {
     Duration? duration,
   }) {
     _timer?.cancel();
+    _held = false;
     _line = EnzoLine(
       text,
       actionLabel: actionLabel,
@@ -59,8 +84,25 @@ class EnzoSays extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A line that stays until something replaces it: what Enzo is hearing
+  /// while he's held, or a question waiting on its [actions]. A held line
+  /// replacing another held line updates in place, without popping in
+  /// again, so a live transcript reads smoothly.
+  void hold(String text, {List<EnzoAction> actions = const []}) {
+    _timer?.cancel();
+    final fresh = !held;
+    _held = true;
+    _line = EnzoLine(text, actions: actions);
+    if (fresh) {
+      _serial++;
+      onSpeak?.call();
+    }
+    notifyListeners();
+  }
+
   void dismiss() {
     _timer?.cancel();
+    _held = false;
     if (_line == null) return;
     _line = null;
     onQuiet?.call();
@@ -182,41 +224,64 @@ class _Bubble extends StatelessWidget {
                     line.actionLabel == null ? 16 : 6,
                     12,
                   ),
-                  child: Row(
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Flexible(
-                        child: ExcludeSemantics(
-                          child: Text(
-                            line.text,
-                            maxLines: 4,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: ink,
-                              fontWeight: FontWeight.w500,
-                              height: 1.3,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: ExcludeSemantics(
+                              child: Text(
+                                line.text,
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: ink,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.3,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                          if (line.actionLabel != null &&
+                              line.actions.isEmpty) ...[
+                            const SizedBox(width: 4),
+                            TextButton(
+                              key: const ValueKey('enzo-bubble-action'),
+                              onPressed: () {
+                                onClose();
+                                line.onAction?.call();
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: isDark
+                                    ? Palette.skyBright
+                                    : Palette.navy,
+                                textStyle: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                minimumSize: const Size(48, 40),
+                              ),
+                              child: Text(line.actionLabel!),
+                            ),
+                          ],
+                        ],
                       ),
-                      if (line.actionLabel != null) ...[
-                        const SizedBox(width: 4),
-                        TextButton(
-                          key: const ValueKey('enzo-bubble-action'),
-                          onPressed: () {
-                            onClose();
-                            line.onAction?.call();
-                          },
-                          style: TextButton.styleFrom(
-                            foregroundColor: isDark
-                                ? Palette.skyBright
-                                : Palette.navy,
-                            textStyle: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                            ),
-                            minimumSize: const Size(48, 40),
-                          ),
-                          child: Text(line.actionLabel!),
+                      // A question's answers, on a row of their own.
+                      if (line.actions.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final a in line.actions)
+                              _ActionButton(
+                                key: ValueKey('enzo-action-${a.label}'),
+                                action: a,
+                                isDark: isDark,
+                              ),
+                          ],
                         ),
                       ],
                     ],
@@ -241,6 +306,40 @@ class _Bubble extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({super.key, required this.action, required this.isDark});
+
+  final EnzoAction action;
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isDark ? Palette.skyBright : Palette.navy;
+    const minimum = Size(64, 40);
+    const text = TextStyle(fontWeight: FontWeight.w700);
+    return action.primary
+        ? FilledButton(
+            onPressed: action.onPressed,
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: isDark ? Palette.ink : Colors.white,
+              minimumSize: minimum,
+              textStyle: text,
+            ),
+            child: Text(action.label),
+          )
+        : TextButton(
+            onPressed: action.onPressed,
+            style: TextButton.styleFrom(
+              foregroundColor: accent,
+              minimumSize: minimum,
+              textStyle: text,
+            ),
+            child: Text(action.label),
+          );
   }
 }
 

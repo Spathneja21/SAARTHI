@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -8,14 +10,18 @@ import '../../core/data/stores/user_profile_store.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/deep_links.dart';
 import '../../shared/widgets/instant_page_route.dart';
+import '../../shared/widgets/pattern_background.dart';
 import '../assistant/assistant_screen.dart';
-import '../../shared/theme/accents.dart';
-import '../../shared/widgets/morphing_sparkle.dart';
 import '../auth/login_screen.dart';
+import '../avatar/saarthi_avatar.dart';
 import '../home/home_screen.dart';
 import '../onboarding/name_capture_screen.dart';
 import '../onboarding/onboarding_flow.dart';
+import 'splash_reader.dart';
 
+/// The launch screen: Enzo reads the words Saarthi stands for and lands on
+/// SAARTHI (see [ReaderScene]) while the account loads; then on to wherever
+/// this user belongs.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key, this.currentUser});
 
@@ -30,28 +36,28 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
-  static const List<String> _words = [
-    'Planning',
-    'Focus',
-    'Discipline',
-    'Momentum',
-    'Balance',
-    'Priorities',
-    'SAARTHI',
-    'Consistency',
-    'Clarity',
-    'Progress',
-    'Growth',
-  ];
-  static const Duration _totalDuration = Duration(milliseconds: 6000);
-  static const double _sparkleSize = 240;
-  // Matches the current-time marker color on the Timeline for brand consistency.
-  static const Color _nowMarkerColor = kNowAccent;
-
   final UserProfileStore _profileStore = UserProfileStore();
-  late final AnimationController _controller;
 
-  /// Fades the word wall out before opening straight onto the chat.
+  /// Runs the whole scene, in [ReaderTimeline] seconds.
+  late final AnimationController _scene = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: (ReaderTimeline.total * 1000).round()),
+  );
+
+  /// Enzo, awake and looking up at the words.
+  final AvatarController _enzo = AvatarController()..gaze = _readingGaze;
+
+  /// Straight up, from the bottom centre to the middle line.
+  static const _readingGaze = Offset(0, -0.8);
+
+  // Each fires once as its time passes.
+  bool _surprised = false, _brightened = false, _nodded = false;
+
+  /// The scene has played out (or, with Reduce Motion, its short hold has).
+  bool _sequenceDone = false;
+  Timer? _reducedHold;
+
+  /// Fades the scene out before opening straight onto the chat.
   late final AnimationController _exit = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
@@ -65,16 +71,84 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: _totalDuration)
-      ..addStatusListener(_handleLapCompleted);
-    _controller.forward();
-    _loadAuthState().then((_) => _maybeOpenChat());
+    _scene
+      ..addListener(_tick)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed) _sequenceFinished();
+      });
+    _loadAuthState().then((_) {
+      _maybeOpenChat();
+      _finishWhenReady();
+    });
     // The widget's link can arrive a moment after the app starts.
     PendingChat.changes.addListener(_maybeOpenChat);
   }
 
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      // Reduce Motion: the last moment, SAARTHI chosen, for a short hold.
+      _enzo
+        ..gaze = null
+        ..mood = AvatarMood.happy;
+      _reducedHold = Timer(
+        const Duration(milliseconds: 1200),
+        _sequenceFinished,
+      );
+    } else {
+      _scene.forward();
+    }
+  }
+
+  /// Enzo's eyes follow the words, a small flick for each one; the double
+  /// take when he realises he's passed SAARTHI; then pleased.
+  void _tick() {
+    final t = _scene.value * ReaderTimeline.total;
+    if (t < ReaderTimeline.happy) {
+      final scroll = ReaderTimeline.scrollAt(t);
+      final flick = (scroll - scroll.floorToDouble() - 0.5) * 0.12;
+      _enzo.gaze = _readingGaze + Offset(flick, 0);
+    }
+    if (!_surprised && t >= ReaderTimeline.surprised) {
+      _surprised = true;
+      _enzo
+        ..mood = AvatarMood.surprised
+        ..showEmote(
+          AvatarEmote.exclaim,
+          hold: const Duration(milliseconds: 600),
+        );
+    }
+    if (!_brightened && t >= ReaderTimeline.happy) {
+      _brightened = true;
+      _enzo
+        ..mood = AvatarMood.happy
+        ..gaze = null;
+    }
+    if (!_nodded && t >= ReaderTimeline.nod) {
+      _nodded = true;
+      _enzo.nod();
+    }
+  }
+
+  void _sequenceFinished() {
+    _sequenceDone = true;
+    _finishWhenReady();
+  }
+
+  /// Moves on once both the scene has played and the account has loaded.
+  /// If the account is slower, Enzo stays awake (blinking, looking around)
+  /// until it's ready, rather than the scene playing again.
+  void _finishWhenReady() {
+    if (_sequenceDone && _readyToNavigate) _navigate();
+  }
+
   /// Opened from the home-screen widget: don't make the user sit through the
-  /// word wall. As soon as the account is loaded, fade it out and open
+  /// scene. As soon as the account is loaded, fade it out and open
   /// straight onto the chat, with Home underneath for Back. Only for a
   /// signed-in, set-up account; otherwise the usual route, and Home opens
   /// the chat afterwards if the request is still fresh.
@@ -167,19 +241,6 @@ class _SplashScreenState extends State<SplashScreen>
     _readyToNavigate = true;
   }
 
-  void _handleLapCompleted(AnimationStatus status) {
-    if (status != AnimationStatus.completed) {
-      return;
-    }
-    if (_readyToNavigate) {
-      _navigate();
-    } else {
-      // Data isn't ready yet: let the word wall run through another full lap
-      // rather than cutting the animation off mid-way.
-      _controller.forward(from: 0);
-    }
-  }
-
   void _navigate() {
     if (!mounted || _navigated) {
       return;
@@ -222,113 +283,44 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void dispose() {
     PendingChat.changes.removeListener(_maybeOpenChat);
+    _reducedHold?.cancel();
     _exit.dispose();
-    _controller.dispose();
+    _scene.dispose();
+    _enzo.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
-      body: FadeTransition(
-        opacity: ReverseAnimation(_exit),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                const lineHeightFactor = 1.06;
-                final fontSize =
-                    (constraints.maxHeight / _words.length / lineHeightFactor)
-                        .clamp(22.0, 44.0);
-                final lineHeight = fontSize * lineHeightFactor;
-                final listHeight = lineHeight * _words.length;
-                final topInset = ((constraints.maxHeight - listHeight) / 2)
-                    .clamp(0.0, double.infinity);
-
-                return AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, child) {
-                    final t = _controller.value;
-                    final activeIndex = (t * _words.length).floor().clamp(
-                      0,
-                      _words.length - 1,
-                    );
-                    final sparkleCenterY = topInset + t * listHeight;
-
-                    return Stack(
-                      clipBehavior: Clip.hardEdge,
-                      children: [
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: sparkleCenterY - _sparkleSize / 2,
-                          child: Center(
-                            child: MorphingSparkle(
-                              progress: t,
-                              color: theme.colorScheme.primary.withValues(
-                                alpha: 0.16,
-                              ),
-                              size: _sparkleSize,
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: topInset,
-                          child: Column(
-                            children: [
-                              for (var i = 0; i < _words.length; i++)
-                                SizedBox(
-                                  height: lineHeight,
-                                  width: double.infinity,
-                                  child: Center(
-                                    child: AnimatedDefaultTextStyle(
-                                      duration: const Duration(
-                                        milliseconds: 220,
-                                      ),
-                                      curve: Curves.easeOut,
-                                      style: TextStyle(
-                                        fontFamily: theme
-                                            .textTheme
-                                            .displaySmall
-                                            ?.fontFamily,
-                                        fontSize: fontSize,
-                                        height: 1.0,
-                                        fontWeight: i == activeIndex
-                                            ? FontWeight.w600
-                                            : FontWeight.w600,
-                                        color: _words[i] == 'SAARTHI'
-                                            ? (i == activeIndex
-                                                  ? _nowMarkerColor
-                                                  : _nowMarkerColor.withValues(
-                                                      alpha: 0.2,
-                                                    ))
-                                            : (i == activeIndex
-                                                  ? theme.colorScheme.onSurface
-                                                  : theme.colorScheme.primary
-                                                        .withValues(
-                                                          alpha: 0.2,
-                                                        )),
-                                      ),
-                                      child: Text(_words[i]),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
+      // The timeline's background, so the splash already feels like Home.
+      body: Stack(
+        children: [
+          const Positioned.fill(child: PatternBackground()),
+          Positioned.fill(
+            child: FadeTransition(
+              opacity: ReverseAnimation(_exit),
+              // The full screen, not the safe area: the words run to its
+              // very edges.
+              child: Semantics(
+                label: 'Saarthi',
+                container: true,
+                excludeSemantics: true,
+                child: AnimatedBuilder(
+                  animation: _scene,
+                  // Reduce Motion shows the last moment: SAARTHI chosen.
+                  builder: (context, _) => ReaderScene(
+                    t: reduceMotion
+                        ? ReaderTimeline.total
+                        : _scene.value * ReaderTimeline.total,
+                    enzo: _enzo,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

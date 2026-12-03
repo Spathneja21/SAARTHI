@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'app.dart';
 import 'core/services/deep_links.dart';
+import 'core/services/theme_prefs.dart';
 import 'core/services/telemetry.dart';
 import 'firebase_options.dart';
 
@@ -23,6 +24,9 @@ void main() async {
   });
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await Telemetry.init();
+  // Before the first frame, so the splash opens in the right theme.
+  themeNotifier.value = await ThemePrefs.load();
+  ThemePrefs.keep(themeNotifier);
   FirebaseAuth.instance.authStateChanges().listen(
     (user) => Telemetry.setUser(user?.uid),
   );

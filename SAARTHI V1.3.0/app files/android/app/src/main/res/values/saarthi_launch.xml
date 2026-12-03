@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's dark background (Palette.night): dark is the default
+         theme, so the launch screen matches it and nothing flashes white. -->
+    <color name="saarthi_launch">#FF232836</color>
+</resources>

@@ -1,22 +1,13 @@
 import '../../api/api_client.dart';
 import '../../api/dto/chat_dto.dart';
-import '../../api/dto/voice_dto.dart';
 
-/// Turns a transcribed command into a structured one, over the AURA backend.
-///
-/// Read-only: `/voice/parse` never changes anything. Applying the command goes
-/// through [TaskRepository] like any other edit, after the user confirms it.
+/// Enzo's chat, over the AURA backend: `/voice/understand` reads a message,
+/// `/voice/confirm` answers the question it asked. Nothing changes on the
+/// server until a question is answered yes.
 class VoiceRepository {
   VoiceRepository(this._api);
 
   final ApiClient _api;
-
-  Future<VoiceParseResult> parse(String text) async {
-    final data =
-        await _api.post('/voice/parse', body: {'text': text})
-            as Map<String, dynamic>;
-    return VoiceParseResult.fromJson(data);
-  }
 
   /// The chat: a message, with the recent turns for context. Commands come
   /// back with a yes/no question; anything else is a conversational reply.

@@ -27,7 +27,9 @@ import 'shared/theme/palette.dart';
 import 'shared/theme/typography.dart';
 import 'shared/theme/shapes.dart';
 
-final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
+/// Light or dark. Dark is the default (Shabd, 4 Dec); `main` loads the
+/// saved choice before the first frame (see `ThemePrefs`).
+final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.dark);
 
 /// The app's navigator, for opening screens from outside the widget tree
 /// (links into the app).

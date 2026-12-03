@@ -161,8 +161,14 @@ void main() {
   ) async {
     final n = DateTime.now();
     final today = DateTime(n.year, n.month, n.day);
-    // Running now (clamped to today, for a run just after midnight).
+    // Running now and about an hour long, kept inside today so the test
+    // passes at any hour (just after midnight, or late in the evening).
+    final endOfDay = today.add(const Duration(hours: 23, minutes: 59));
+    var end = n.add(const Duration(minutes: 50));
+    if (end.isAfter(endOfDay)) end = endOfDay;
     var start = n.subtract(const Duration(minutes: 10));
+    final hourBefore = end.subtract(const Duration(minutes: 60));
+    if (hourBefore.isBefore(start)) start = hourBefore;
     if (start.isBefore(today)) start = today;
     final slot = ScheduledSlotDto(
       slotId: 's1',
@@ -171,7 +177,7 @@ void main() {
       category: TaskCategory.health,
       priority: 3,
       start: start,
-      end: n.add(const Duration(minutes: 50)),
+      end: end,
       createdBy: 'ai',
       status: TaskStatus.scheduled,
       estimatedDuration: 60,

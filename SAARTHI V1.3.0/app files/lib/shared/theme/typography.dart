@@ -20,7 +20,8 @@ import 'package:flutter/material.dart';
 /// clear jobs.
 ///
 /// Weights: text at 400, emphasis at 500–600, display at 600. Nothing at 800
-/// or 900. Sizes come from [AppSize].
+/// or 900, except the SAARTHI wordmark ([wordmark]). Sizes come from
+/// [AppSize].
 abstract final class AppType {
   static const String display = 'Bricolage Grotesque';
   static const String text = 'Geist';
@@ -102,6 +103,16 @@ abstract final class AppType {
     fontWeight: FontWeight.w600,
     height: height,
     letterSpacing: _tracking(size),
+    color: color,
+  );
+
+  /// The SAARTHI wordmark (Shabd, 4 Dec): the display face at its heaviest,
+  /// 800, set tight. The one place 800 is used: a name, not a heading.
+  static TextStyle wordmark({required double size, Color? color}) => TextStyle(
+    fontFamily: display,
+    fontSize: size,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -size * 0.03,
     color: color,
   );
 

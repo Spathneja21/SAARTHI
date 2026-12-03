@@ -23,8 +23,8 @@ class _OnboardingCompleteScreenState extends State<OnboardingCompleteScreen> {
   @override
   void initState() {
     super.initState();
-    // Long enough for Enzo's celebration hop to land.
-    _timer = Timer(const Duration(milliseconds: 1400), _goToHome);
+    // Long enough for Enzo's celebration hop to land and the line to be read.
+    _timer = Timer(const Duration(milliseconds: 3000), _goToHome);
   }
 
   @override

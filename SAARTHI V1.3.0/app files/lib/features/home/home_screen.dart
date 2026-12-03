@@ -16,7 +16,6 @@ import '../../core/api/dto/notification_dto.dart';
 import '../../core/api/dto/task_event_dto.dart';
 import '../../core/api/dto/slot_dto.dart';
 import '../../core/api/dto/task_dto.dart';
-import '../../core/api/dto/voice_dto.dart';
 import '../../core/data/models/user_profile.dart';
 import '../../core/data/attention.dart';
 import '../../core/data/schedule_diff.dart';
@@ -44,13 +43,13 @@ import '../settings/calendar_settings_screen.dart';
 import '../settings/settings_screen.dart';
 import '../settings/sleep_sheet.dart';
 import '../splash/splash_screen.dart';
-import '../voice/voice_sheet.dart';
 import '../../core/utils/time_utils.dart';
 import '../../shared/theme/accents.dart';
 import '../assistant/assistant_chat.dart';
 import '../assistant/assistant_screen.dart';
 import '../avatar/saarthi_avatar.dart';
 import 'greetings.dart';
+import 'hold_to_talk.dart';
 import 'widgets/attention_section.dart';
 import 'widgets/dashboard_page.dart';
 import 'widgets/enzo_speech.dart';
@@ -481,21 +480,32 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// Saarthi itself is the assistant button: tap to chat, long-press for a
-  /// quick voice command. Its mood follows what is happening in the app.
+  /// Hold Enzo to talk, right here on Home (see [HoldToTalk]).
+  late final HoldToTalk _holdToTalk = HoldToTalk(
+    speech: context.read<SpeechService>(),
+    chat: context.read<AssistantChat>(),
+    says: _enzoSays,
+    avatar: context.read<AvatarController>(),
+    openChat: () => AssistantScreen.open(context, name: widget.profile.name),
+  );
+
+  /// Saarthi itself is the assistant button: tap to chat, hold to talk (let
+  /// go to send, slide off to cancel). Its mood follows what is happening in
+  /// the app.
   Widget _voiceButton(ThemeData theme) {
     return Tooltip(
-      message: 'Talk to Enzo (hold for a quick voice command)',
+      message: 'Tap to chat with Enzo, or hold to talk',
       child: Semantics(
         button: true,
         label: 'Talk to Enzo',
+        hint: 'Hold to speak, let go to send',
         child: GestureDetector(
           key: const ValueKey('assistant-button'),
           onTap: () => AssistantScreen.open(context, name: widget.profile.name),
-          onLongPress: () {
-            HapticFeedback.mediumImpact();
-            _startVoice();
-          },
+          onLongPressStart: (_) => _holdToTalk.start(),
+          onLongPressMoveUpdate: (d) => _holdToTalk.move(d.offsetFromOrigin),
+          onLongPressEnd: (_) => _holdToTalk.end(),
+          onLongPressCancel: _holdToTalk.cancel,
           child: SaarthiAvatar(
             size: _enzoSize,
             controller: context.read<AvatarController>(),
@@ -954,18 +964,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
-  /// [voice] pre-fills the form from a spoken command.
-  Future<void> _showAddTaskDialog({VoiceParseResult? voice}) async {
+  Future<void> _showAddTaskDialog() async {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => TaskEditorDialog.create(
         initialDate: _selectedDate,
-        initialTitle: voice?.taskName,
-        initialDuration: voice?.durationMinutes,
-        initialPriority: voice?.priority,
-        initialDeadline: voice?.deadline,
-        initialFixedStart: voice?.spokenAt,
-        note: voice == null ? null : _voiceNote(voice),
         onCreate: (request) async {
           Navigator.of(dialogContext).pop();
           await _createTask(request);
@@ -2248,11 +2251,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Opens the editor for an existing task and applies whatever changed.
   ///
   /// [deadline] pre-sets a new deadline, so saving sends it as a change.
-  Future<void> _showEditTaskDialog(
-    String taskId, {
-    DateTime? deadline,
-    String? note,
-  }) async {
+  Future<void> _showEditTaskDialog(String taskId, {DateTime? deadline}) async {
     final taskStore = context.read<TaskStore>();
     final task = taskStore.tasks.where((t) => t.id == taskId).firstOrNull;
     if (task == null) {
@@ -2265,7 +2264,6 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (dialogContext) => TaskEditorDialog.edit(
         task: task,
         initialDeadline: deadline,
-        note: note,
         onUpdate: (request) async {
           Navigator.of(dialogContext).pop();
           // The dialog sends only changed fields, so an untouched form arrives
@@ -2324,126 +2322,6 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       ),
     );
-  }
-
-  // ── Voice ──────────────────────────────────────────────────────────────────
-
-  /// Listens for a command, reads back what was understood, and opens the
-  /// matching confirm step. Nothing changes until the user accepts it there,
-  /// and every change goes through the same path as doing it by hand.
-  Future<void> _startVoice() async {
-    final result = await VoiceSheet.show(context);
-    if (result == null || !mounted) return;
-
-    // Spoken while the confirm step opens, so the user hears what was
-    // understood as they look at it.
-    unawaited(context.read<SpeechService>().speak(result.reply));
-
-    switch (result.intent) {
-      case VoiceIntent.addTask:
-        await _showAddTaskDialog(voice: result);
-      case VoiceIntent.rescheduleTask:
-        final taskId = await _chooseVoiceMatch(result, 'Move which task?');
-        if (taskId == null || !mounted) return;
-        await _showEditTaskDialog(
-          taskId,
-          deadline: result.deadline,
-          note: _voiceNote(result),
-        );
-      case VoiceIntent.deleteTask:
-        await _confirmVoiceAction(result, TaskAction.delete, 'Delete');
-      case VoiceIntent.completeTask:
-        await _confirmVoiceAction(result, TaskAction.complete, 'Mark as done');
-      case VoiceIntent.showTasks:
-        final now = DateTime.now();
-        final day = result.day ?? DateTime(now.year, now.month, now.day);
-        await _pageController.animateToPage(
-          1,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-        if (mounted) _onDateSelected(day);
-      case VoiceIntent.unknown:
-        // The sheet stays open for these; nothing reaches here.
-        break;
-    }
-  }
-
-  /// The task a command refers to. Goes straight to an exact or only match,
-  /// otherwise asks: "task 7" also scores Task 27 and Task 37 highly, and
-  /// guessing wrong would act on the wrong task.
-  Future<String?> _chooseVoiceMatch(
-    VoiceParseResult result,
-    String question,
-  ) async {
-    final matches = result.matches;
-    if (matches.isEmpty) return null;
-    if (matches.length == 1 || matches.first.score >= 1.0) {
-      return matches.first.taskId;
-    }
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: Text(question),
-        children: [
-          for (final m in matches)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialogContext, m.taskId),
-              child: Text(m.title),
-            ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Delete and complete always end on a dialog naming the task, however
-  /// confident the match: a misheard name must never act on its own.
-  Future<void> _confirmVoiceAction(
-    VoiceParseResult result,
-    TaskAction action,
-    String verb,
-  ) async {
-    final taskId = await _chooseVoiceMatch(result, '$verb which task?');
-    if (taskId == null || !mounted) return;
-    final title = result.matches.firstWhere((m) => m.taskId == taskId).title;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$verb “$title”?'),
-        content: Text('Heard: “${result.rawText}”'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(verb),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    await _runTaskAction(taskId, action, title: title);
-  }
-
-  /// What the confirm step shows about the command. A start time the user
-  /// named pre-fills "Do it at a set time", which the server books as is.
-  String _voiceNote(VoiceParseResult result) {
-    final note = StringBuffer('Heard: “${result.rawText}”');
-    final start = result.spokenAt;
-    if (start != null && start.isAfter(istNow())) {
-      note.write(
-        '\nBooked for ${DateFormat('EEE d MMM, h:mm a').format(start)}, '
-        'as you said. Switch off "Do it at a set time" to let Saarthi pick.',
-      );
-    }
-    return note.toString();
   }
 
   // ── Reminders ──────────────────────────────────────────────────────────────

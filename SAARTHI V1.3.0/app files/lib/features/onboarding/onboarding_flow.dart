@@ -27,14 +27,15 @@ class OnboardingFlow extends StatefulWidget {
 }
 
 class _OnboardingFlowState extends State<OnboardingFlow> {
-  // Pages that carry no required input auto-advance on their own after a
-  // short pause so the user isn't forced to tap the arrow every time. The
-  // intro waits longer: Enzo hops in and says hello first.
+  // Pages that carry no required input move on by themselves, after enough
+  // time to read them, so nobody has to tap through; a tap still skips ahead.
+  // The intro's wait starts once its words have finished typing (see
+  // [_introTyped]); the "get started" page's starts when it opens.
   static const Map<int, Duration> _autoAdvanceDelays = {
-    1: Duration(milliseconds: 2200),
-    2: Duration(milliseconds: 1300),
+    1: Duration(milliseconds: 2800),
+    2: Duration(milliseconds: 3200),
   };
-  static const Duration _pageTransitionDuration = Duration(milliseconds: 320);
+  static const Duration _pageTransitionDuration = Duration(milliseconds: 450);
   static const Curve _pageTransitionCurve = Curves.easeInOutCubic;
 
   final PageController _controller = PageController();
@@ -126,6 +127,25 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
   void _scheduleAutoAdvance() {
     _autoAdvanceTimer?.cancel();
+    // The intro waits for its typing to finish instead ([_introTyped]),
+    // unless that already happened while the page slid in (Reduce Motion
+    // shows the words at once).
+    if (_pageIndex == 1 && !_introDone) return;
+    _startAutoAdvance();
+  }
+
+  /// True once the intro's words have all appeared.
+  bool _introDone = false;
+
+  /// The intro has finished typing: give it time to be read, then move on.
+  void _introTyped() {
+    _introDone = true;
+    if (!mounted || _pageIndex != 1) return;
+    _autoAdvanceTimer?.cancel();
+    _startAutoAdvance();
+  }
+
+  void _startAutoAdvance() {
     final delay = _autoAdvanceDelays[_pageIndex];
     if (delay == null) {
       return;
@@ -269,7 +289,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                             onSubmitted: _handleNameSubmitted,
                           ),
                         ),
-                        _blended(1, IntroPage(nameListenable: _nameController)),
+                        _blended(
+                          1,
+                          IntroPage(
+                            nameListenable: _nameController,
+                            onTyped: _introTyped,
+                          ),
+                        ),
                         _blended(2, const StartPage()),
                         _blended(
                           3,
