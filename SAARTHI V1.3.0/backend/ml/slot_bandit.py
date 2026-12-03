@@ -19,6 +19,7 @@ compute_slot_scores' affine remap (Phase 0, change #5) is built on that range.
 from __future__ import annotations
 
 import math
+import os
 from collections import Counter
 from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
@@ -113,9 +114,21 @@ NOISE_VAR = 0.25
 # around +/-0.55 (+/-0.75), i.e. 7-10 points of slot score out of 100. About ten
 # resolved tasks outweigh this prior on the main hour curve; the energy
 # interaction needs more, as only tasks away from medium energy inform it.
+#
+# Default raised 0.25 -> 0.6 (docs/PERSONAL_ENERGY_PLAN.md §2.5): at 0.25 the
+# intercept and category take ~94% of the credit for repeated successes, so one
+# hour's bias tops out at 0.059; at 0.6 it can reach 0.265. The cost is louder
+# cold-start exploration (per-hour std 0.85 instead of 0.35). HOUR_PRIOR_STD=0.25
+# restores the old behaviour.
 CONTEXT_PRIOR_STD = 1.0
-HOUR_PRIOR_STD    = 0.25
-PRIOR_VAR = np.array([CONTEXT_PRIOR_STD ** 2] * N_CONTEXT + [HOUR_PRIOR_STD ** 2] * N_HOUR)
+HOUR_PRIOR_STD    = float(os.getenv("HOUR_PRIOR_STD", "0.6"))
+
+
+def prior_var(hour_std: float = HOUR_PRIOR_STD) -> np.ndarray:
+    return np.array([CONTEXT_PRIOR_STD ** 2] * N_CONTEXT + [hour_std ** 2] * N_HOUR)
+
+
+PRIOR_VAR = prior_var()
 
 # Per-day weight decay: evidence 34 days old counts half, ~50-day effective
 # window. Chronotypes drift over a semester (exam weeks, a new timetable).
@@ -183,6 +196,7 @@ def fit_posterior(
     observations : Iterable[Observation],
     now          : datetime,
     discount     : float = DAILY_DISCOUNT,
+    prior        : np.ndarray | None = None,   # prior variances; None = PRIOR_VAR (simulator overrides)
 ) -> Posterior:
     """Conjugate Bayesian linear regression of scaled reward on φ.
 
@@ -193,7 +207,7 @@ def fit_posterior(
     on every call: at a few hundred rows and D=17 that costs milliseconds, and
     there is no stored model to go stale or migrate.
     """
-    precision = np.diag(1.0 / PRIOR_VAR)
+    precision = np.diag(1.0 / (PRIOR_VAR if prior is None else prior))
     b         = np.zeros(D)
     n_eff     = 0.0
 
