@@ -20,13 +20,13 @@
 </div>
 
 <p align="center">
-  <img src="docs/brand/splash.svg" height="420" alt="The launch animation: Enzo reads the words Saarthi stands for, goes past SAARTHI, does a double take, and SAARTHI lifts out in orange" />
+  <img src="docs/brand/splash.svg" height="360" alt="The launch animation: Enzo reads the words Saarthi stands for, goes past SAARTHI, does a double take, and SAARTHI lifts out in orange" />
   &nbsp;
-  <img src="docs/screenshots/today.png" height="420" alt="Today page with the clock and today's progress" />
+  <img src="docs/screenshots/today.png" height="360" alt="Today page with the clock and today's progress" />
   &nbsp;
-  <img src="docs/screenshots/timeline.png" height="420" alt="Timeline with classes and colour-coded task sessions" />
+  <img src="docs/screenshots/timeline.png" height="360" alt="Timeline with classes and colour-coded task sessions" />
   &nbsp;
-  <img src="docs/screenshots/chat.png" height="420" alt="Chatting with Enzo, who asks before adding a task" />
+  <img src="docs/screenshots/chat.png" height="360" alt="Chatting with Enzo, who asks before adding a task" />
 </p>
 
 ---
@@ -98,13 +98,13 @@ Enzo is Saarthi's face and its assistant: an orange screen-head drawn entirely i
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/insights.png" height="420" alt="Insights in light mode: 90% of tasks finished, this week's progress and the energy curve" />
+  <img src="docs/screenshots/insights.png" height="360" alt="Insights in light mode: 90% of tasks finished, this week's progress and the energy curve" />
   &nbsp;
-  <img src="docs/screenshots/fixed-schedule.png" height="420" alt="Adding a fixed weekly slot, in light mode: a task name, a start time and a duration" />
+  <img src="docs/screenshots/fixed-schedule.png" height="360" alt="Adding a fixed weekly slot, in light mode: a task name, a start time and a duration" />
   &nbsp;
-  <img src="docs/screenshots/widget.png" height="420" alt="The Ask Enzo widget on the iPhone home screen" />
+  <img src="docs/screenshots/widget.png" height="360" alt="The Ask Enzo widget on the iPhone home screen" />
   &nbsp;
-  <img src="docs/screenshots/settings.png" height="420" alt="Settings grouped into Planning, Notifications, Help and About" />
+  <img src="docs/screenshots/settings.png" height="360" alt="Settings grouped into Planning, Notifications, Help and About" />
 </p>
 <p align="center"><sub>Insights and adding a fixed slot, in light mode · the Ask Enzo widget · Settings</sub></p>
 
