@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -40 752 585" role="img" aria-label="Enzo, Saarthi's assistant, blinking and looking around">
+<title>Enzo</title>
+<defs><radialGradient id="glow" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#5CE1E6" stop-opacity=".16"/><stop offset="1" stop-color="#5CE1E6" stop-opacity="0"/></radialGradient><filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity=".28"/></filter></defs>
+<style>
+.bob{animation:zbob 3.4s ease-in-out infinite}
+@keyframes zbob{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+.look{animation:zlook 9s ease-in-out infinite}
+@keyframes zlook{0%,18%{transform:translate(0,0)}23%,38%{transform:translate(-36px,-8px)}43%,58%{transform:translate(0,0)}63%,78%{transform:translate(36px,6px)}83%,100%{transform:translate(0,0)}}
+.blink{transform-box:fill-box;transform-origin:center;animation:zblink 4.8s infinite}
+@keyframes zblink{0%,40%,44%,86%,89%,92%,95%,100%{transform:scaleY(1)}42%,87.5%,93.5%{transform:scaleY(.08)}}
+@media (prefers-reduced-motion:reduce){.bob,.look,.blink{animation:none}}
+</style>
+<g class="bob" filter="url(#shadow)">
+<rect x="0.90" y="34.52" width="35.69" height="415.80" fill="#FEFEFE"/><rect x="635.41" y="34.52" width="35.69" height="415.80" fill="#FEFEFE"/><rect x="36.56" y="0.42" width="598.81" height="34.12" fill="#FEFEFE"/><rect x="36.56" y="450.29" width="598.81" height="34.12" fill="#FEFEFE"/><rect x="36.59" y="34.52" width="598.82" height="415.75" fill="#FF8032"/><rect x="82.32" y="93.60" width="497.19" height="226.08" fill="#000000"/><rect x="82.32" y="93.60" width="497.19" height="226.08" fill="url(#glow)"/>
+<g class="look"><g class="blink"><rect x="153.54" y="138.48" width="62.57" height="136.13" fill="#5CE1E6"/><rect x="445.55" y="138.48" width="62.57" height="136.13" fill="#5CE1E6"/></g></g>
+</g>
+</svg>

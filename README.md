@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="SAARTHI%20V1.3.0/app%20files/assets/icon/icon_full.png" alt="Saarthi app icon: Enzo, an orange pixel screen-head" width="120" />
+<img src="docs/brand/enzo.svg" alt="Enzo, Saarthi's assistant, blinking and looking around" width="170" />
 
-# SAARTHI
+<h1><img src="docs/brand/wordmark.svg" alt="SAARTHI" height="64" /></h1>
 
 **S**mart **A**utomated **A**ssistant for **R**outine **T**ask **H**andling & **I**ntelligent scheduling
 
@@ -22,13 +22,13 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/splash.png" width="200" alt="Launch screen: Enzo reading the words Saarthi stands for" />
+  <img src="docs/brand/splash.svg" height="420" alt="The launch animation: Enzo reads the words Saarthi stands for, goes past SAARTHI, does a double take, and SAARTHI lifts out in orange" />
   &nbsp;
-  <img src="docs/screenshots/today.png" width="200" alt="Today page with the clock and today's progress" />
+  <img src="docs/screenshots/today.png" height="420" alt="Today page with the clock and today's progress" />
   &nbsp;
-  <img src="docs/screenshots/timeline.png" width="200" alt="Timeline with classes and colour-coded task sessions" />
+  <img src="docs/screenshots/timeline.png" height="420" alt="Timeline with classes and colour-coded task sessions" />
   &nbsp;
-  <img src="docs/screenshots/chat.png" width="200" alt="Chatting with Enzo, who asks before adding a task" />
+  <img src="docs/screenshots/chat.png" height="420" alt="Chatting with Enzo, who asks before adding a task" />
 </p>
 
 ---
@@ -43,7 +43,7 @@ You tell it what needs doing (how long, how much energy it takes, when it's due)
 
 ## Meet Enzo
 
-<img align="right" src="docs/screenshots/enzo.png" width="150" alt="Enzo, Saarthi's assistant" />
+<img align="right" src="docs/brand/moods.svg" width="170" alt="Enzo cycling through his faces: idle, happy, surprised, love, a question, and done" />
 
 Enzo is Saarthi's face and its assistant: an orange screen-head drawn entirely in code, whose expressions come from his pixel screen and the way his head moves. He looks at what you're doing, nods when he talks, celebrates finished work, and looks worried when a plan doesn't fit.
 
@@ -187,7 +187,7 @@ SAARTHI/
 │   └── backend/             AURA: FastAPI, solver, ML, Celery, deploy/ bundle
 ├── SAARTHI V1.2.0/          earlier versions, kept for reference
 ├── SAARTHI V1.1.0/
-└── docs/screenshots/        images for this README
+└── docs/                    README images: brand/ (animated SVGs), screenshots/
 ```
 
 Each side has its own detailed guide: **[app files/README.md](SAARTHI%20V1.3.0/app%20files/README.md)** and **[backend/README.md](SAARTHI%20V1.3.0/backend/README.md)**. Design decisions are logged phase by phase in **[backend/docs/INTEGRATION_LOG.md](SAARTHI%20V1.3.0/backend/docs/INTEGRATION_LOG.md)**.
@@ -253,6 +253,6 @@ The full privacy policy and terms ship with the app's download page.
 
 Made with ☕ and a lot of re-planning by **Team Saarthi**.
 
-<sub>Fonts: Bricolage Grotesque and Geist, under the SIL Open Font License.</sub>
+<sub>Fonts: Bricolage Grotesque and Geist, under the SIL Open Font License. The animations in <code>docs/brand/</code> are drawn from Enzo's real geometry, with text as outlines of the app's own fonts.</sub>
 
 </div>
