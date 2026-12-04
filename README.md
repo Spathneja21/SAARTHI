@@ -98,10 +98,15 @@ Enzo is Saarthi's face and its assistant: an orange screen-head drawn entirely i
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/widget.png" width="200" alt="The Ask Enzo widget on the iPhone home screen" />
+  <img src="docs/screenshots/insights.png" height="420" alt="Insights in light mode: 90% of tasks finished, this week's progress and the energy curve" />
   &nbsp;
-  <img src="docs/screenshots/settings.png" width="200" alt="Settings grouped into Planning, Notifications, Help and About" />
+  <img src="docs/screenshots/fixed-schedule.png" height="420" alt="Adding a fixed weekly slot, in light mode: a task name, a start time and a duration" />
+  &nbsp;
+  <img src="docs/screenshots/widget.png" height="420" alt="The Ask Enzo widget on the iPhone home screen" />
+  &nbsp;
+  <img src="docs/screenshots/settings.png" height="420" alt="Settings grouped into Planning, Notifications, Help and About" />
 </p>
+<p align="center"><sub>Insights and adding a fixed slot, in light mode · the Ask Enzo widget · Settings</sub></p>
 
 ## How it works
 
