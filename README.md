@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="docs/brand/enzo.svg" alt="Enzo, Saarthi's assistant, blinking and looking around" width="170" />
-
-<h1><img src="docs/brand/wordmark.svg" alt="SAARTHI" height="64" /></h1>
+<h1><img src="docs/brand/header.svg" alt="SAARTHI, with Enzo, Saarthi's assistant" width="560" /></h1>
 
 **S**mart **A**utomated **A**ssistant for **R**outine **T**ask **H**andling & **I**ntelligent scheduling
 
@@ -245,7 +243,7 @@ The full privacy policy and terms ship with the app's download page.
 
 ## Team
 
-**Shubham · Ashmeen· Shabd · Shreya · Sahil**
+**Ashmeen · Sahil · Shabd · Shreya · Shubham**
 
 ---
 
