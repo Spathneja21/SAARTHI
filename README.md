@@ -254,7 +254,7 @@ The full privacy policy and terms ship with the app's download page.
 
 ## Team
 
-**Ashmeen · Sahil · Shabd · Shreya · Shubham**
+**Shubham · Shabd · Ashmeen · Shreya · Sahil**
 
 ---
 
