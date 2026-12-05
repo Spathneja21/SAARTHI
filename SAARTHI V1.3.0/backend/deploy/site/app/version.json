@@ -1,10 +1,10 @@
 {
   "version": "1.0.0",
-  "build": 1,
+  "build": 2,
   "url": "/download/",
   "apk": "/app/saarthi.apk",
   "notes": "First release",
-  "date": "1 Dec 2026",
-  "size_mb": 61.7,
-  "sha256": "77bfe49b5a09358285d0099a80127325e70cf7e83dc8c39d3d4aa6e6ce94049d"
+  "date": "4 Dec 2026",
+  "size_mb": 62.4,
+  "sha256": "66527302c6f8b8a36a451ef4cac7238da86f050922a47945367abbf5bd74264d"
 }
