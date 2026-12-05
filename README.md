@@ -17,6 +17,12 @@
 ![Version](https://img.shields.io/badge/version-1.3.0-FF8032)
 ![Status](https://img.shields.io/badge/status-feature%20complete-2E7D32)
 
+<br/>
+
+[![Download for Android](https://img.shields.io/badge/Download%20for%20Android-APK%201.0.0-FF8032?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Spathneja21/SAARTHI/releases/latest)
+
+<sub>Also at <a href="https://saarthi-revolutionize.duckdns.org/download/">saarthi-revolutionize.duckdns.org/download</a> · Android 7.0 or newer</sub>
+
 </div>
 
 <p align="center">
